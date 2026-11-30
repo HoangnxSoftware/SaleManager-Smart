@@ -515,7 +515,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
             <Settings
               className={`w-6 h-6 ${
                 activeUiTheme === 'enterprise_minimal'
-                  ? 'text-[#0F172A]'
+                  ? 'text-[#007AFF]'
                   : activeUiTheme === 'modern_saas'
                   ? 'text-[#0078D7]'
                   : 'text-blue-600'
@@ -532,268 +532,457 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       </div>
 
       {/* Section 1: Google Drive & Google Sheets Sync Hub & Working Database Management */}
-      <div
-        className={`rounded-2xl p-6 text-white shadow-xl space-y-5 ${
+      {(() => {
+        const themeStyles =
           activeUiTheme === 'enterprise_minimal'
-            ? 'bg-[#0F172A] border border-slate-800 shadow-none'
+            ? {
+                outer: 'rounded-xl bg-white border border-[#D1D1D6] text-[#1D1D1F] shadow-xs overflow-hidden',
+                header: 'bg-gradient-to-r from-[#0055D4] via-[#007AFF] to-[#0EA5E9] px-5 py-4 sm:px-6 sm:py-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                iconWrap: 'p-2.5 rounded-xl bg-white/20 backdrop-blur-md border border-white/30 shadow-xs',
+                subtitle: 'text-xs mt-0.5 text-sky-50',
+                folderBadge: 'font-mono font-bold px-1.5 py-0.5 rounded bg-amber-300 text-slate-900',
+                pushBtnActive: 'bg-white hover:bg-sky-50 text-[#005BB5] border border-white shadow-sm cursor-pointer disabled:opacity-50 rounded-xl',
+                pushBtnDisabled: 'bg-white/20 text-white/60 cursor-not-allowed border border-white/25 rounded-xl',
+                pullBtn: 'bg-emerald-500 hover:bg-emerald-600 text-white font-bold border border-emerald-300/50 shadow-sm cursor-pointer disabled:opacity-50 rounded-xl',
+                body: 'p-5 sm:p-6 bg-[#FBFBFD] space-y-4',
+                demoAlert: 'p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2.5',
+                demoIcon: 'w-5 h-5 shrink-0 text-rose-600',
+                demoTitle: 'font-bold uppercase block text-rose-900',
+                dbCard: 'p-4 sm:p-5 rounded-xl bg-white border border-[#E5E5EA] space-y-4 shadow-2xs',
+                dbCardHeader: 'flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E5EA]',
+                dbIconWrap: 'p-2 rounded-lg bg-amber-50 border border-amber-200',
+                dbIcon: 'w-5 h-5 text-amber-600',
+                dbTitle: 'font-bold text-sm sm:text-base text-[#1D1D1F]',
+                dbSubtitle: 'text-[11px] text-[#6E6E73]',
+                openSheetBtn: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#047857] border border-[#A7F3D0] text-xs font-bold transition-all shadow-2xs cursor-pointer',
+                openSheetIcon: 'w-3.5 h-3.5 text-[#059669]',
+                connectSheetBtn: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold cursor-pointer disabled:opacity-50',
+                switchDbBtn: 'px-3 py-1.5 rounded-lg bg-[#F5F5F7] hover:bg-[#E5E5EA] text-[#1D1D1F] border border-[#D1D1D6] text-xs font-semibold transition-all cursor-pointer',
+                tile1: 'p-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE]',
+                tile1Label: 'block mb-0.5 text-[#1D4ED8] font-semibold',
+                tile1Value: 'font-bold text-sm truncate block text-[#0F172A]',
+                tile1Sub: 'text-[10px] font-mono mt-1 block text-[#2563EB]',
+                tile2: 'p-3.5 rounded-xl bg-[#F5F3FF] border border-[#DDD6FE]',
+                tile2Label: 'block mb-0.5 text-[#6D28D9] font-semibold',
+                tile2Value: 'font-bold text-xs truncate block text-[#1E1B4B]',
+                tile2Mst: 'text-[11px] text-[#B45309] bg-amber-100/90 border border-amber-200 inline-block px-1.5 py-0.5 rounded font-mono mt-1 font-bold',
+                tile3: 'p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0]',
+                tile3Label: 'block mb-0.5 text-[#047857] font-semibold',
+                tile3Id: 'font-mono text-[11px] font-semibold block truncate text-[#065F46]',
+                tile3Link: 'inline-flex items-center gap-1 text-[11px] underline mt-0.5 font-bold text-[#059669] hover:text-[#047857]',
+                tile3Empty: 'text-amber-700 italic font-medium',
+                tile4: 'p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A]',
+                tile4Label: 'block mb-0.5 text-[#B45309] font-semibold',
+                tile4Value: 'font-bold text-xs block text-[#1D1D1F]',
+                tile4Syncing: 'flex items-center gap-1 font-semibold animate-pulse text-[#059669]',
+                tile4On: 'font-semibold text-[#047857]',
+                tile4Off: 'text-[#6E6E73]',
+                autoSyncBox: 'p-3.5 rounded-xl bg-[#F5F7FA] border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                autoSyncTitle: 'font-bold text-xs sm:text-sm text-[#1D1D1F]',
+                autoSyncBadgeOn: 'px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] text-[10px] font-bold',
+                autoSyncBadgeOff: 'px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 border border-slate-300 text-[10px] font-bold',
+                autoSyncDesc: 'text-[11px] leading-relaxed max-w-2xl text-[#4B5563]',
+                autoSyncBtnOn: 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs rounded-xl',
+                autoSyncBtnOff: 'bg-white hover:bg-slate-100 text-[#1D1D1F] border-[#D1D1D6] rounded-xl',
+                successAlert: 'p-3 bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl text-[#065F46] text-xs flex items-center justify-between',
+                successIcon: 'w-4 h-4 shrink-0 text-[#059669]',
+                successLink: 'inline-flex items-center gap-1 font-semibold underline ml-2 text-[#047857] hover:text-[#065F46]',
+                errorAlert: 'p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2',
+                errorIcon: 'w-4 h-4 shrink-0 text-rose-600',
+                footerGrid: 'grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs text-[#475569]',
+                footerCard1: 'p-3.5 rounded-xl bg-white border border-[#DBEAFE] shadow-2xs',
+                footerTitle1: 'font-bold block mb-1 text-[#0066CC]',
+                footerCode: 'text-[#B45309] bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-mono font-bold',
+                footerCard2: 'p-3.5 rounded-xl bg-white border border-[#D1FAE5] shadow-2xs',
+                footerTitle2: 'font-bold block mb-1 text-[#047857]',
+                footerCard3: 'p-3.5 rounded-xl bg-white border border-[#E0E7FF] shadow-2xs',
+                footerTitle3: 'font-bold block mb-1 text-[#4338CA]',
+              }
             : activeUiTheme === 'modern_saas'
-            ? 'bg-gradient-to-br from-[#005A9E] via-[#004C8A] to-[#003966] border border-[#003D6E]'
-            : 'bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900'
-        }`}
-      >
-        {data.isDemo && (
-          <div className="p-3 bg-rose-500/30 border-2 border-rose-400 rounded-xl text-rose-200 text-xs flex items-center gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0" />
-            <div>
-              <span className="font-bold text-white uppercase block">
-                CẢNH BÁO: ĐANG SỬ DỤNG DỮ LIỆU MẪU (DEMO)
-              </span>
-              Hệ thống không cho phép đồng bộ dữ liệu mẫu lên Google Sheets để tránh ghi đè dữ liệu thật. Vui lòng tạo CSDL mới hoặc kết nối CSDL thực tế ở cửa sổ đăng nhập.
-            </div>
-          </div>
-        )}
+            ? {
+                outer: 'rounded-[3px] bg-white border border-[#8FA8C8] text-[#111827] shadow-sm overflow-hidden',
+                header: 'bg-gradient-to-r from-[#004E8C] via-[#0078D7] to-[#106EBE] px-5 py-4 sm:px-6 sm:py-5 text-white border-b-2 border-[#004578] flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                iconWrap: 'p-2.5 rounded-[3px] bg-white/15 border border-white/30 shadow-xs',
+                subtitle: 'text-xs mt-0.5 text-sky-50',
+                folderBadge: 'font-mono font-bold px-1.5 py-0.5 rounded-[2px] bg-[#FFE680] text-[#111827]',
+                pushBtnActive: 'bg-white hover:bg-[#E5F1FB] text-[#005A9E] border border-[#004578] shadow-xs cursor-pointer disabled:opacity-50 rounded-[3px]',
+                pushBtnDisabled: 'bg-white/20 text-white/60 cursor-not-allowed border border-white/25 rounded-[3px]',
+                pullBtn: 'bg-[#107C10] hover:bg-[#0E6B0E] text-white font-bold border border-[#0A4D0A] shadow-xs cursor-pointer disabled:opacity-50 rounded-[3px]',
+                body: 'p-5 sm:p-6 bg-[#F0F2F5] space-y-4',
+                demoAlert: 'p-3.5 bg-[#FDE7E9] border border-[#E88A92] rounded-[3px] text-[#8E1924] text-xs flex items-center gap-2.5',
+                demoIcon: 'w-5 h-5 shrink-0 text-[#D13438]',
+                demoTitle: 'font-bold uppercase block text-[#6E0D15]',
+                dbCard: 'p-4 sm:p-5 rounded-[3px] bg-white border border-[#C5C8CE] space-y-4 shadow-2xs',
+                dbCardHeader: 'flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#D8DCE3]',
+                dbIconWrap: 'p-2 rounded-[3px] bg-[#FFF4CE] border border-[#E5C165]',
+                dbIcon: 'w-5 h-5 text-[#9D5D00]',
+                dbTitle: 'font-bold text-sm sm:text-base text-[#111827]',
+                dbSubtitle: 'text-[11px] text-[#4B5563]',
+                openSheetBtn: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] bg-[#DFF6DD] hover:bg-[#C6ECC2] text-[#107C10] border border-[#8AC987] text-xs font-bold transition-all cursor-pointer',
+                openSheetIcon: 'w-3.5 h-3.5 text-[#107C10]',
+                connectSheetBtn: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] bg-[#FFF4CE] hover:bg-[#FBE7A3] text-[#8A5100] border border-[#E5C165] text-xs font-semibold cursor-pointer disabled:opacity-50',
+                switchDbBtn: 'px-3 py-1.5 rounded-[3px] bg-[#F0F0F0] hover:bg-[#E1E4E8] text-[#111827] border border-[#ADADB3] text-xs font-semibold transition-all cursor-pointer',
+                tile1: 'p-3.5 rounded-[3px] bg-[#EDF5FD] border border-[#99C7F5]',
+                tile1Label: 'block mb-0.5 text-[#005A9E] font-semibold',
+                tile1Value: 'font-bold text-sm truncate block text-[#111827]',
+                tile1Sub: 'text-[10px] font-mono mt-1 block text-[#0078D7]',
+                tile2: 'p-3.5 rounded-[3px] bg-[#F4F0FA] border border-[#CBB8EB]',
+                tile2Label: 'block mb-0.5 text-[#5C2D91] font-semibold',
+                tile2Value: 'font-bold text-xs truncate block text-[#111827]',
+                tile2Mst: 'text-[11px] text-[#8A5100] bg-[#FFF4CE] border border-[#E5C165] inline-block px-1.5 py-0.5 rounded-[2px] font-mono mt-1 font-bold',
+                tile3: 'p-3.5 rounded-[3px] bg-[#EBF9EB] border border-[#9FD89E]',
+                tile3Label: 'block mb-0.5 text-[#107C10] font-semibold',
+                tile3Id: 'font-mono text-[11px] font-semibold block truncate text-[#0B5A0B]',
+                tile3Link: 'inline-flex items-center gap-1 text-[11px] underline mt-0.5 font-bold text-[#107C10] hover:text-[#0A4D0A]',
+                tile3Empty: 'text-[#9D5D00] italic font-medium',
+                tile4: 'p-3.5 rounded-[3px] bg-[#FFF8E6] border border-[#F0CA6D]',
+                tile4Label: 'block mb-0.5 text-[#8A5100] font-semibold',
+                tile4Value: 'font-bold text-xs block text-[#111827]',
+                tile4Syncing: 'flex items-center gap-1 font-semibold animate-pulse text-[#107C10]',
+                tile4On: 'font-semibold text-[#107C10]',
+                tile4Off: 'text-[#6B7280]',
+                autoSyncBox: 'p-3.5 rounded-[3px] bg-[#EDF2F7] border border-[#C5C8CE] flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                autoSyncTitle: 'font-bold text-xs sm:text-sm text-[#111827]',
+                autoSyncBadgeOn: 'px-2 py-0.5 rounded-[2px] bg-[#DFF6DD] text-[#107C10] border border-[#8AC987] text-[10px] font-bold',
+                autoSyncBadgeOff: 'px-2 py-0.5 rounded-[2px] bg-[#E5E7EB] text-[#4B5563] border border-[#C5C8CE] text-[10px] font-bold',
+                autoSyncDesc: 'text-[11px] leading-relaxed max-w-2xl text-[#374151]',
+                autoSyncBtnOn: 'bg-[#107C10] hover:bg-[#0E6B0E] text-white border-[#0A4D0A] shadow-xs rounded-[3px]',
+                autoSyncBtnOff: 'bg-white hover:bg-[#E5E7EB] text-[#111827] border-[#ADADB3] rounded-[3px]',
+                successAlert: 'p-3 bg-[#DFF6DD] border border-[#8AC987] rounded-[3px] text-[#0B5A0B] text-xs flex items-center justify-between',
+                successIcon: 'w-4 h-4 shrink-0 text-[#107C10]',
+                successLink: 'inline-flex items-center gap-1 font-semibold underline ml-2 text-[#107C10] hover:text-[#0A4D0A]',
+                errorAlert: 'p-3 bg-[#FDE7E9] border border-[#E88A92] rounded-[3px] text-[#8E1924] text-xs flex items-center gap-2',
+                errorIcon: 'w-4 h-4 shrink-0 text-[#D13438]',
+                footerGrid: 'grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs text-[#374151]',
+                footerCard1: 'p-3.5 rounded-[3px] bg-white border border-[#99C7F5]',
+                footerTitle1: 'font-bold block mb-1 text-[#005A9E]',
+                footerCode: 'text-[#8A5100] bg-[#FFF4CE] border border-[#E5C165] px-1.5 py-0.5 rounded-[2px] font-mono font-bold',
+                footerCard2: 'p-3.5 rounded-[3px] bg-white border border-[#9FD89E]',
+                footerTitle2: 'font-bold block mb-1 text-[#107C10]',
+                footerCard3: 'p-3.5 rounded-[3px] bg-white border border-[#CBB8EB]',
+                footerTitle3: 'font-bold block mb-1 text-[#5C2D91]',
+              }
+            : {
+                // UI Theme 1: Cổ điển xanh dương (classic)
+                outer: 'rounded-2xl bg-white border border-blue-200 text-slate-900 shadow-lg overflow-hidden',
+                header: 'bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-600 px-5 py-4 sm:px-6 sm:py-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                iconWrap: 'p-2.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/30 shadow-xs',
+                subtitle: 'text-xs mt-0.5 text-blue-50',
+                folderBadge: 'font-mono font-bold px-1.5 py-0.5 rounded bg-amber-300 text-slate-900',
+                pushBtnActive: 'bg-white hover:bg-blue-50 text-blue-700 border border-white shadow-sm cursor-pointer disabled:opacity-50 rounded-xl',
+                pushBtnDisabled: 'bg-white/20 text-white/60 cursor-not-allowed border border-white/25 rounded-xl',
+                pullBtn: 'bg-emerald-500 hover:bg-emerald-600 text-white font-bold border border-emerald-300/50 shadow-sm cursor-pointer disabled:opacity-50 rounded-xl',
+                body: 'p-5 sm:p-6 bg-slate-50/90 space-y-4',
+                demoAlert: 'p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2.5',
+                demoIcon: 'w-5 h-5 shrink-0 text-rose-600',
+                demoTitle: 'font-bold uppercase block text-rose-900',
+                dbCard: 'p-4 sm:p-5 rounded-2xl bg-white border border-blue-200/80 space-y-4 shadow-xs',
+                dbCardHeader: 'flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-blue-100',
+                dbIconWrap: 'p-2 rounded-lg bg-amber-50 border border-amber-200',
+                dbIcon: 'w-5 h-5 text-amber-600',
+                dbTitle: 'font-bold text-sm sm:text-base text-slate-900',
+                dbSubtitle: 'text-[11px] text-slate-500',
+                openSheetBtn: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-all shadow-2xs cursor-pointer',
+                openSheetIcon: 'w-3.5 h-3.5 text-emerald-600',
+                connectSheetBtn: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold cursor-pointer disabled:opacity-50',
+                switchDbBtn: 'px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold transition-all cursor-pointer',
+                tile1: 'p-3.5 rounded-xl bg-blue-50 border border-blue-200',
+                tile1Label: 'block mb-0.5 text-blue-700 font-semibold',
+                tile1Value: 'font-bold text-sm truncate block text-slate-900',
+                tile1Sub: 'text-[10px] font-mono mt-1 block text-blue-600',
+                tile2: 'p-3.5 rounded-xl bg-indigo-50 border border-indigo-200',
+                tile2Label: 'block mb-0.5 text-indigo-700 font-semibold',
+                tile2Value: 'font-bold text-xs truncate block text-slate-900',
+                tile2Mst: 'text-[11px] text-amber-800 bg-amber-100 border border-amber-200 inline-block px-1.5 py-0.5 rounded font-mono mt-1 font-bold',
+                tile3: 'p-3.5 rounded-xl bg-emerald-50 border border-emerald-200',
+                tile3Label: 'block mb-0.5 text-emerald-700 font-semibold',
+                tile3Id: 'font-mono text-[11px] font-semibold block truncate text-emerald-800',
+                tile3Link: 'inline-flex items-center gap-1 text-[11px] underline mt-0.5 font-bold text-emerald-700 hover:text-emerald-900',
+                tile3Empty: 'text-amber-700 italic font-medium',
+                tile4: 'p-3.5 rounded-xl bg-amber-50 border border-amber-200',
+                tile4Label: 'block mb-0.5 text-amber-800 font-semibold',
+                tile4Value: 'font-bold text-xs block text-slate-900',
+                tile4Syncing: 'flex items-center gap-1 font-semibold animate-pulse text-emerald-600',
+                tile4On: 'font-semibold text-emerald-700',
+                tile4Off: 'text-slate-500',
+                autoSyncBox: 'p-3.5 rounded-xl bg-blue-50/60 border border-blue-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                autoSyncTitle: 'font-bold text-xs sm:text-sm text-slate-900',
+                autoSyncBadgeOn: 'px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold',
+                autoSyncBadgeOff: 'px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 border border-slate-300 text-[10px] font-bold',
+                autoSyncDesc: 'text-[11px] leading-relaxed max-w-2xl text-slate-600',
+                autoSyncBtnOn: 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs rounded-xl',
+                autoSyncBtnOff: 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300 rounded-xl',
+                successAlert: 'p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center justify-between',
+                successIcon: 'w-4 h-4 shrink-0 text-emerald-600',
+                successLink: 'inline-flex items-center gap-1 font-semibold underline ml-2 text-emerald-700 hover:text-emerald-900',
+                errorAlert: 'p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2',
+                errorIcon: 'w-4 h-4 shrink-0 text-rose-600',
+                footerGrid: 'grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs text-slate-600',
+                footerCard1: 'p-3.5 rounded-xl bg-white border border-blue-200 shadow-2xs',
+                footerTitle1: 'font-bold block mb-1 text-blue-700',
+                footerCode: 'text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-mono font-bold',
+                footerCard2: 'p-3.5 rounded-xl bg-white border border-emerald-200 shadow-2xs',
+                footerTitle2: 'font-bold block mb-1 text-emerald-700',
+                footerCard3: 'p-3.5 rounded-xl bg-white border border-indigo-200 shadow-2xs',
+                footerTitle3: 'font-bold block mb-1 text-indigo-700',
+              };
 
-        {/* Top Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
-              <Cloud className="w-7 h-7 text-blue-300" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold">
-                Đồng bộ & Sao lưu Google Drive / Google Sheets
-              </h2>
-              <p className="text-blue-200 text-xs mt-0.5">
-                Thư mục tập trung: <span className="font-mono font-bold text-yellow-300">SaleManager-Smart</span> • Định dạng toàn bộ dạng Text chống mất số 0 và độ chính xác
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isSyncing || data.isDemo}
-              onClick={() => (onOpenSyncModal ? onOpenSyncModal('push') : handleSyncToDrive())}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all ${
-                data.isDemo
-                  ? 'bg-slate-600/50 text-slate-400 cursor-not-allowed border border-slate-500/30'
-                  : 'bg-blue-500 hover:bg-blue-600 text-white cursor-pointer disabled:opacity-50'
-              }`}
-              title={data.isDemo ? 'Khóa đồng bộ vì đang dùng dữ liệu mẫu Demo' : 'Chọn CSDL và Đẩy dữ liệu lên Google Sheets'}
-            >
-              <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Đẩy dữ liệu lên Google Sheets</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={isSyncing}
-              onClick={() => (onOpenSyncModal ? onOpenSyncModal('pull') : handleRestoreFromSheets())}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs sm:text-sm border border-white/20 transition-all cursor-pointer disabled:opacity-50"
-              title="Chọn CSDL và Nạp dữ liệu từ Google Sheets về phần mềm"
-            >
-              <Database className="w-4 h-4" />
-              <span>Nạp từ Google Sheets</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Working Database Card */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
-            <div className="flex items-center gap-2.5">
-              <Database className="w-5 h-5 text-yellow-400" />
-              <div>
-                <h3 className="font-bold text-sm sm:text-base text-white">
-                  Quản lý Cơ sở dữ liệu đang làm việc
-                </h3>
-                <p className="text-[11px] text-blue-200">
-                  Thông tin kết nối & File lưu trữ Google Sheets đang sử dụng
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {data.spreadsheetId ? (
-                <a
-                  href={`https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 text-xs font-bold transition-all shadow-xs cursor-pointer"
-                  title="Mở trực tiếp file Google Sheets để kiểm tra bảng dữ liệu"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>Mở file cơ sở dữ liệu (Google Sheets) để kiểm tra</span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  disabled={data.isDemo}
-                  onClick={() => (onOpenSyncModal ? onOpenSyncModal('push') : handleSyncToDrive())}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-semibold cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Kết nối / Tạo Google Sheets</span>
-                </button>
-              )}
-
-              {onOpenSwitchDatabaseModal && (
-                <button
-                  type="button"
-                  onClick={onOpenSwitchDatabaseModal}
-                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold transition-all cursor-pointer"
-                  title="Đổi sang cơ sở dữ liệu khác hoặc tạo mới"
-                >
-                  Đổi CSDL
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-              <span className="text-blue-300 block mb-0.5">Tên cơ sở dữ liệu:</span>
-              <span className="font-bold text-white text-sm truncate block">
-                {data.databaseName || data.settings.companyName || 'CSDL Mặc định'}
-              </span>
-              <span className="text-[10px] text-slate-400 font-mono mt-1 block">
-                ID: {data.databaseId || 'local'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-              <span className="text-blue-300 block mb-0.5">Đơn vị & Mã số thuế:</span>
-              <span className="font-bold text-white text-xs truncate block" title={data.settings.companyName}>
-                {data.settings.companyName}
-              </span>
-              <span className="text-[11px] text-yellow-300 font-mono mt-0.5 block font-bold">
-                MST: {data.settings.taxCode || 'Chưa cập nhật'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-              <span className="text-blue-300 block mb-0.5">File Google Sheets:</span>
-              {data.spreadsheetId ? (
-                <div>
-                  <span className="font-mono text-[11px] text-emerald-300 font-semibold block truncate">
-                    {data.spreadsheetId}
-                  </span>
-                  <a
-                    href={`https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:text-emerald-100 underline mt-0.5 font-bold"
-                  >
-                    <span>Xem file trên Google Sheets</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+        return (
+          <div className={themeStyles.outer}>
+            {/* Top Header */}
+            <div className={themeStyles.header}>
+              <div className="flex items-center gap-3">
+                <div className={themeStyles.iconWrap}>
+                  <Cloud className="w-7 h-7 text-white" />
                 </div>
-              ) : (
-                <span className="text-amber-300 italic">Chưa liên kết file Google Sheets</span>
-              )}
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-              <span className="text-blue-300 block mb-0.5">Lần đồng bộ gần nhất:</span>
-              <span className="font-bold text-white text-xs block">
-                {data.lastSyncedAt ? new Date(data.lastSyncedAt).toLocaleString('vi-VN') : 'Chưa đồng bộ'}
-              </span>
-              <span className="text-[10px] text-blue-200 mt-1 block">
-                {isAutoSyncing ? (
-                  <span className="text-emerald-300 flex items-center gap-1 font-semibold animate-pulse">
-                    <RefreshCw className="w-3 h-3 animate-spin" />
-                    Đang tự động đồng bộ...
-                  </span>
-                ) : autoSyncEnabled ? (
-                  <span className="text-emerald-300 font-semibold">✓ Tự động 2 chiều đang bật</span>
-                ) : (
-                  <span className="text-slate-400">Tự động đồng bộ đang tắt</span>
-                )}
-              </span>
-            </div>
-          </div>
-
-          {/* Real-time Bidirectional Auto-Sync Toggle */}
-          <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-xs sm:text-sm text-white">
-                  Tự động đồng bộ 2 chiều (Đa thiết bị: PC, Điện thoại)
-                </span>
-                {autoSyncEnabled ? (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[10px] font-bold">
-                    ĐANG BẬT
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 border border-slate-500/40 text-[10px] font-bold">
-                    ĐÃ TẮT
-                  </span>
-                )}
+                <div>
+                  <h2 className="text-lg font-bold text-white">
+                    Đồng bộ & Sao lưu Google Drive / Google Sheets
+                  </h2>
+                  <p className={themeStyles.subtitle}>
+                    Thư mục tập trung:{' '}
+                    <span className={themeStyles.folderBadge}>SaleManager-Smart</span> • Định dạng toàn bộ dạng Text chống mất số 0 và độ chính xác
+                  </p>
+                </div>
               </div>
-              <p className="text-[11px] text-blue-200 leading-relaxed max-w-2xl">
-                Tự động lưu lên Google Sheets khi có bất kỳ thay đổi về đơn hàng, khách hàng, phiếu nhập, NCC, sản phẩm; và tự động nạp lại khi có thiết bị khác cập nhật trên Google Sheets, đảm bảo mọi thiết bị máy tính, điện thoại cùng lúc đều có dữ liệu mới nhất.
-              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSyncing || data.isDemo}
+                  onClick={() => (onOpenSyncModal ? onOpenSyncModal('push') : handleSyncToDrive())}
+                  className={`flex items-center gap-2 px-4 py-2.5 font-bold text-xs sm:text-sm transition-all ${
+                    data.isDemo ? themeStyles.pushBtnDisabled : themeStyles.pushBtnActive
+                  }`}
+                  title={data.isDemo ? 'Khóa đồng bộ vì đang dùng dữ liệu mẫu Demo' : 'Chọn CSDL và Đẩy dữ liệu lên Google Sheets'}
+                >
+                  <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>Đẩy dữ liệu lên Google Sheets</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => (onOpenSyncModal ? onOpenSyncModal('pull') : handleRestoreFromSheets())}
+                  className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm transition-all ${themeStyles.pullBtn}`}
+                  title="Chọn CSDL và Nạp dữ liệu từ Google Sheets về phần mềm"
+                >
+                  <Database className="w-4 h-4" />
+                  <span>Nạp từ Google Sheets</span>
+                </button>
+              </div>
             </div>
 
-            {onToggleAutoSync && (
-              <button
-                type="button"
-                onClick={() => onToggleAutoSync(!autoSyncEnabled)}
-                className={`px-4 py-2 rounded-xl font-bold text-xs transition-all cursor-pointer shrink-0 border ${
-                  autoSyncEnabled
-                    ? 'bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-400/50 shadow-md'
-                    : 'bg-white/10 hover:bg-white/20 text-slate-300 border-white/20'
-                }`}
-              >
-                {autoSyncEnabled ? 'Tắt tự động đồng bộ' : 'Bật tự động đồng bộ'}
-              </button>
-            )}
-          </div>
-        </div>
+            {/* Body Container */}
+            <div className={themeStyles.body}>
+              {data.isDemo && (
+                <div className={themeStyles.demoAlert}>
+                  <AlertTriangle className={themeStyles.demoIcon} />
+                  <div>
+                    <span className={themeStyles.demoTitle}>
+                      CẢNH BÁO: ĐANG SỬ DỤNG DỮ LIỆU MẪU (DEMO)
+                    </span>
+                    Hệ thống không cho phép đồng bộ dữ liệu mẫu lên Google Sheets để tránh ghi đè dữ liệu thật. Vui lòng tạo CSDL mới hoặc kết nối CSDL thực tế ở cửa sổ đăng nhập.
+                  </div>
+                </div>
+              )}
 
-        {/* Sync Status alerts */}
-        {syncSuccessMsg && (
-          <div className="p-3 bg-emerald-500/20 border border-emerald-400/40 rounded-xl text-emerald-200 text-xs flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{syncSuccessMsg}</span>
+              {/* Working Database Card */}
+              <div className={themeStyles.dbCard}>
+                <div className={themeStyles.dbCardHeader}>
+                  <div className="flex items-center gap-2.5">
+                    <div className={themeStyles.dbIconWrap}>
+                      <Database className={themeStyles.dbIcon} />
+                    </div>
+                    <div>
+                      <h3 className={themeStyles.dbTitle}>
+                        Quản lý Cơ sở dữ liệu đang làm việc
+                      </h3>
+                      <p className={themeStyles.dbSubtitle}>
+                        Thông tin kết nối & File lưu trữ Google Sheets đang sử dụng
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {data.spreadsheetId ? (
+                      <a
+                        href={`https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={themeStyles.openSheetBtn}
+                        title="Mở trực tiếp file Google Sheets để kiểm tra bảng dữ liệu"
+                      >
+                        <ExternalLink className={themeStyles.openSheetIcon} />
+                        <span>Mở file cơ sở dữ liệu (Google Sheets) để kiểm tra</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={data.isDemo}
+                        onClick={() => (onOpenSyncModal ? onOpenSyncModal('push') : handleSyncToDrive())}
+                        className={themeStyles.connectSheetBtn}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Kết nối / Tạo Google Sheets</span>
+                      </button>
+                    )}
+
+                    {onOpenSwitchDatabaseModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenSwitchDatabaseModal}
+                        className={themeStyles.switchDbBtn}
+                        title="Đổi sang cơ sở dữ liệu khác hoặc tạo mới"
+                      >
+                        Đổi CSDL
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className={themeStyles.tile1}>
+                    <span className={themeStyles.tile1Label}>Tên cơ sở dữ liệu:</span>
+                    <span className={themeStyles.tile1Value}>
+                      {data.databaseName || data.settings.companyName || 'CSDL Mặc định'}
+                    </span>
+                    <span className={themeStyles.tile1Sub}>
+                      ID: {data.databaseId || 'local'}
+                    </span>
+                  </div>
+
+                  <div className={themeStyles.tile2}>
+                    <span className={themeStyles.tile2Label}>Đơn vị & Mã số thuế:</span>
+                    <span className={themeStyles.tile2Value} title={data.settings.companyName}>
+                      {data.settings.companyName}
+                    </span>
+                    <span className={themeStyles.tile2Mst}>
+                      MST: {data.settings.taxCode || 'Chưa cập nhật'}
+                    </span>
+                  </div>
+
+                  <div className={themeStyles.tile3}>
+                    <span className={themeStyles.tile3Label}>File Google Sheets:</span>
+                    {data.spreadsheetId ? (
+                      <div>
+                        <span className={themeStyles.tile3Id}>{data.spreadsheetId}</span>
+                        <a
+                          href={`https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={themeStyles.tile3Link}
+                        >
+                          <span>Xem file trên Google Sheets</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    ) : (
+                      <span className={themeStyles.tile3Empty}>
+                        Chưa liên kết file Google Sheets
+                      </span>
+                    )}
+                  </div>
+
+                  <div className={themeStyles.tile4}>
+                    <span className={themeStyles.tile4Label}>Lần đồng bộ gần nhất:</span>
+                    <span className={themeStyles.tile4Value}>
+                      {data.lastSyncedAt ? new Date(data.lastSyncedAt).toLocaleString('vi-VN') : 'Chưa đồng bộ'}
+                    </span>
+                    <span className="text-[10px] mt-1 block">
+                      {isAutoSyncing ? (
+                        <span className={themeStyles.tile4Syncing}>
+                          <RefreshCw className="w-3 h-3 animate-spin" />
+                          Đang tự động đồng bộ...
+                        </span>
+                      ) : autoSyncEnabled ? (
+                        <span className={themeStyles.tile4On}>✓ Tự động 2 chiều đang bật</span>
+                      ) : (
+                        <span className={themeStyles.tile4Off}>Tự động đồng bộ đang tắt</span>
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Real-time Bidirectional Auto-Sync Toggle */}
+                <div className={themeStyles.autoSyncBox}>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className={themeStyles.autoSyncTitle}>
+                        Tự động đồng bộ 2 chiều (Đa thiết bị: PC, Điện thoại)
+                      </span>
+                      {autoSyncEnabled ? (
+                        <span className={themeStyles.autoSyncBadgeOn}>ĐANG BẬT</span>
+                      ) : (
+                        <span className={themeStyles.autoSyncBadgeOff}>ĐÃ TẮT</span>
+                      )}
+                    </div>
+                    <p className={themeStyles.autoSyncDesc}>
+                      Tự động lưu lên Google Sheets khi có bất kỳ thay đổi về đơn hàng, khách hàng, phiếu nhập, NCC, sản phẩm; và tự động nạp lại khi có thiết bị khác cập nhật trên Google Sheets, đảm bảo mọi thiết bị máy tính, điện thoại cùng lúc đều có dữ liệu mới nhất.
+                    </p>
+                  </div>
+
+                  {onToggleAutoSync && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleAutoSync(!autoSyncEnabled)}
+                      className={`px-4 py-2 font-bold text-xs transition-all cursor-pointer shrink-0 border ${
+                        autoSyncEnabled ? themeStyles.autoSyncBtnOn : themeStyles.autoSyncBtnOff
+                      }`}
+                    >
+                      {autoSyncEnabled ? 'Tắt tự động đồng bộ' : 'Bật tự động đồng bộ'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Sync Status alerts */}
+              {syncSuccessMsg && (
+                <div className={themeStyles.successAlert}>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className={themeStyles.successIcon} />
+                    <span>{syncSuccessMsg}</span>
+                  </div>
+                  {sheetsWebUrl && (
+                    <a
+                      href={sheetsWebUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={themeStyles.successLink}
+                    >
+                      <span>Mở Google Sheets</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {syncErrorMsg && (
+                <div className={themeStyles.errorAlert}>
+                  <AlertTriangle className={themeStyles.errorIcon} />
+                  <span>{syncErrorMsg}</span>
+                </div>
+              )}
+
+              <div className={themeStyles.footerGrid}>
+                <div className={themeStyles.footerCard1}>
+                  <span className={themeStyles.footerTitle1}>✓ Thư mục chuẩn:</span>
+                  Tập trung đồng bộ tự động vào thư mục{' '}
+                  <code className={themeStyles.footerCode}>SaleManager-Smart</code> trên Google Drive.
+                </div>
+                <div className={themeStyles.footerCard2}>
+                  <span className={themeStyles.footerTitle2}>✓ Định dạng Text tuyệt đối:</span>
+                  Mọi cell số, MST, số thập phân 10 chữ số đều lưu dạng văn bản (Text), không bao giờ mất số 0 đầu hay sai lệch độ chính xác.
+                </div>
+                <div className={themeStyles.footerCard3}>
+                  <span className={themeStyles.footerTitle3}>✓ Kiểm tra đối chiếu thông tin:</span>
+                  Tự động cảnh báo đỏ nếu phát hiện sai lệch Tên đơn vị hoặc MST giữa phần mềm và Google Sheets để bảo toàn dữ liệu.
+                </div>
+              </div>
             </div>
-            {sheetsWebUrl && (
-              <a
-                href={sheetsWebUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-semibold underline text-white hover:text-emerald-300 ml-2"
-              >
-                <span>Mở Google Sheets</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
           </div>
-        )}
-
-        {syncErrorMsg && (
-          <div className="p-3 bg-rose-500/20 border border-rose-400/40 rounded-xl text-rose-200 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{syncErrorMsg}</span>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs text-blue-200">
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-white font-bold block mb-1">✓ Thư mục chuẩn:</span>
-            Tập trung đồng bộ tự động vào thư mục <code className="text-yellow-300 font-mono font-bold">SaleManager-Smart</code> trên Google Drive.
-          </div>
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-white font-bold block mb-1">✓ Định dạng Text tuyệt đối:</span>
-            Mọi cell số, MST, số thập phân 10 chữ số đều lưu dạng văn bản (Text), không bao giờ mất số 0 đầu hay sai lệch độ chính xác.
-          </div>
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-white font-bold block mb-1">✓ Kiểm tra đối chiếu thông tin:</span>
-            Tự động cảnh báo đỏ nếu phát hiện sai lệch Tên đơn vị hoặc MST giữa phần mềm và Google Sheets để bảo toàn dữ liệu.
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Section 2: Decimal Configuration */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">

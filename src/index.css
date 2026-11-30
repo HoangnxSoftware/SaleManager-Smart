@@ -366,8 +366,8 @@ th.text-left {
     --tw-ring-color: rgba(0, 122, 255, 0.25);
   }
 
-  html[data-ui-theme="enterprise-minimal"] main h1,
-  html[data-ui-theme="enterprise-minimal"] main h2 {
+  html[data-ui-theme="enterprise-minimal"] main h1:not(.text-white),
+  html[data-ui-theme="enterprise-minimal"] main h2:not(.text-white) {
     color: #1d1d1f;
     letter-spacing: -0.02em;
   }
