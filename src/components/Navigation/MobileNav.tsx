@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { MainTab } from './Sidebar';
-import { AppUser } from '../../types';
+import { AppUser, UiTheme } from '../../types';
 import {
   ShoppingCart,
   Package,
@@ -16,8 +16,12 @@ import {
   UserCheck,
   History,
   LogOut,
-  ChevronRight
+  ChevronRight,
+  ChevronDown,
+  CheckSquare,
+  Square
 } from 'lucide-react';
+import { ManualSyncBar } from '../Common/ManualSyncBar';
 
 interface MobileNavProps {
   currentTab: MainTab;
@@ -31,6 +35,17 @@ interface MobileNavProps {
   onOpenAuditLog?: () => void;
   isGoogleConnected?: boolean;
   isDemo?: boolean;
+  uiTheme?: UiTheme;
+  isSyncing?: boolean;
+  isAutoSyncing?: boolean;
+  autoSyncEnabled?: boolean;
+  lastSyncedAt?: string;
+  spreadsheetId?: string;
+  currentDeviceName?: string;
+  onManualReset?: () => void;
+  onManualPush?: () => void;
+  onManualPull?: () => void;
+  onManualSync2Way?: () => void;
 }
 
 export const MobileNav: React.FC<MobileNavProps> = ({
@@ -45,8 +60,22 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   onOpenAuditLog,
   isGoogleConnected = false,
   isDemo = false,
+  uiTheme = 'classic',
+  isSyncing = false,
+  isAutoSyncing = false,
+  autoSyncEnabled = true,
+  lastSyncedAt,
+  spreadsheetId,
+  currentDeviceName = 'Thiết bị này',
+  onManualReset,
+  onManualPush,
+  onManualPull,
+  onManualSync2Way,
 }) => {
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isSheetsActionsOpen, setIsSheetsActionsOpen] = useState(false);
+  const isSaas = uiTheme === 'modern_saas';
+  const isEnterprise = uiTheme === 'enterprise_minimal';
 
   const mainTabs = [
     {
@@ -149,7 +178,11 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                         }}
                         className={`flex items-center justify-between p-2.5 rounded-xl text-left transition-colors cursor-pointer ${
                           isActive
-                            ? 'bg-blue-600 text-white font-bold shadow-xs'
+                            ? isEnterprise
+                              ? 'bg-[#007AFF] text-white font-semibold shadow-xs'
+                              : isSaas
+                              ? 'bg-[#0078D7] text-white font-bold shadow-xs rounded-[3px]'
+                              : 'bg-blue-600 text-white font-bold shadow-xs'
                             : 'bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium'
                         }`}
                       >
@@ -171,8 +204,73 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                 Tiện ích & Tài khoản
               </span>
               <div className="grid grid-cols-1 gap-1.5 pt-0.5">
+                {/* Nút chức năng Google Sheets (tích chọn mới hiện khối nút) */}
+                {onManualReset && onManualPush && onManualPull && onManualSync2Way && onOpenSyncModal && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setIsSheetsActionsOpen((prev) => !prev)}
+                      aria-expanded={isSheetsActionsOpen}
+                      className="w-full flex items-center justify-between p-2.5 text-left cursor-pointer hover:bg-slate-100/80 transition-colors"
+                    >
+                      <div className="flex items-center gap-2">
+                        {isSheetsActionsOpen ? (
+                          <CheckSquare className="w-4 h-4 text-[#007AFF] shrink-0" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                        )}
+                        <span className="text-xs font-bold text-slate-800">
+                          Nút chức năng Google Sheets
+                        </span>
+                      </div>
+                      {isSheetsActionsOpen ? (
+                        <ChevronDown className="w-4 h-4 text-[#007AFF]" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                      )}
+                    </button>
+
+                    {isSheetsActionsOpen && (
+                      <div className="p-2.5 pt-2 border-t border-slate-200 bg-white">
+                        <ManualSyncBar
+                          variant="sidebar"
+                          tone="light"
+                          isSyncing={isSyncing}
+                          isAutoSyncing={isAutoSyncing}
+                          autoSyncEnabled={autoSyncEnabled}
+                          lastSyncedAt={lastSyncedAt}
+                          spreadsheetId={spreadsheetId}
+                          isDemo={isDemo}
+                          currentDeviceName={currentDeviceName}
+                          uiTheme={uiTheme}
+                          onManualReset={() => {
+                            setIsMoreMenuOpen(false);
+                            onManualReset();
+                          }}
+                          onManualPush={() => {
+                            setIsMoreMenuOpen(false);
+                            onManualPush();
+                          }}
+                          onManualPull={() => {
+                            setIsMoreMenuOpen(false);
+                            onManualPull();
+                          }}
+                          onManualSync2Way={() => {
+                            setIsMoreMenuOpen(false);
+                            onManualSync2Way();
+                          }}
+                          onOpenSyncModal={() => {
+                            setIsMoreMenuOpen(false);
+                            onOpenSyncModal();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Đồng bộ Sheets */}
-                {onOpenSyncModal && (
+                {onOpenSyncModal && !onManualPush && (
                   <button
                     type="button"
                     onClick={() => {
@@ -277,7 +375,11 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                 }}
                 className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all cursor-pointer relative min-w-14 ${
                   isActive
-                    ? 'text-blue-700 font-bold scale-105'
+                    ? isEnterprise
+                      ? 'text-[#007AFF] font-bold scale-105'
+                      : isSaas
+                      ? 'text-[#0078D7] font-bold scale-105'
+                      : 'text-blue-700 font-bold scale-105'
                     : 'text-slate-500 hover:text-slate-800 font-medium'
                 }`}
               >
@@ -302,7 +404,11 @@ export const MobileNav: React.FC<MobileNavProps> = ({
           onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
           className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all cursor-pointer relative min-w-14 ${
             isMoreActive || isMoreMenuOpen
-              ? 'text-blue-700 font-bold scale-105'
+              ? isEnterprise
+                ? 'text-[#007AFF] font-bold scale-105'
+                : isSaas
+                ? 'text-[#0078D7] font-bold scale-105'
+                : 'text-blue-700 font-bold scale-105'
               : 'text-slate-500 hover:text-slate-800 font-medium'
           }`}
         >

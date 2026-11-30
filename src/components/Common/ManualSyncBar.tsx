@@ -4,16 +4,12 @@ import {
   RefreshCw,
   UploadCloud,
   DownloadCloud,
-  Database,
   Smartphone,
-  Laptop,
-  CheckCircle2,
   Clock,
-  Layers,
   Settings,
-  AlertCircle
 } from 'lucide-react';
 import { formatDate } from '../../utils/formatters';
+import { UiTheme } from '../../types';
 
 interface ManualSyncBarProps {
   isSyncing: boolean;
@@ -25,6 +21,11 @@ interface ManualSyncBarProps {
   taxCode?: string;
   isDemo?: boolean;
   currentDeviceName?: string;
+  uiTheme?: UiTheme;
+  embedded?: boolean;
+  variant?: 'bar' | 'sidebar';
+  tone?: 'dark' | 'light';
+  collapsed?: boolean;
   onManualReset: () => void;
   onManualPush: () => void;
   onManualPull: () => void;
@@ -38,10 +39,13 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
   autoSyncEnabled,
   lastSyncedAt,
   spreadsheetId,
-  companyName,
-  taxCode,
   isDemo = false,
   currentDeviceName = 'Thiết bị này',
+  uiTheme = 'classic',
+  embedded = false,
+  variant = 'bar',
+  tone = 'light',
+  collapsed = false,
   onManualReset,
   onManualPush,
   onManualPull,
@@ -66,6 +70,314 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
   }, [lastSyncedAt]);
 
   const isBusy = isSyncing || isAutoSyncing;
+
+  if (variant === 'sidebar') {
+    const isDark = tone === 'dark';
+    const isWinForms = uiTheme === 'modern_saas';
+    const isMacBook = uiTheme === 'enterprise_minimal';
+    const btnRadius = isWinForms ? 'rounded-[3px]' : 'rounded-lg';
+
+    if (collapsed) {
+      return (
+        <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onManualReset}
+            disabled={isBusy}
+            title="Làm mới dữ liệu"
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 ${
+              isDark
+                ? 'bg-slate-800/75 hover:bg-slate-700 text-slate-200 border border-slate-700/80'
+                : isMacBook
+                ? 'bg-white hover:bg-[#F2F2F7] text-[#007AFF] border border-[#D1D1D6] shadow-2xs'
+                : 'bg-white hover:bg-[#E5F1FB] text-[#005A9E] border border-[#ADADAD]'
+            }`}
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                isDark ? 'text-sky-400' : isMacBook ? 'text-[#007AFF]' : 'text-[#0078D7]'
+              } ${isBusy ? 'animate-spin' : ''}`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={onManualPush}
+            disabled={isBusy}
+            title="Đẩy lên Sheets"
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 ${
+              isMacBook ? 'bg-[#007AFF] hover:bg-[#0066CC]' : 'bg-[#0078D7] hover:bg-[#005A9E]'
+            }`}
+          >
+            <UploadCloud className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onManualPull}
+            disabled={isBusy}
+            title="Nhận từ Sheets"
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 ${
+              isMacBook ? 'bg-[#248A3D] hover:bg-[#1E7533]' : 'bg-[#059669] hover:bg-[#047857]'
+            }`}
+          >
+            <DownloadCloud className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onManualSync2Way}
+            disabled={isBusy}
+            title="Đồng bộ 2 chiều"
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 ${
+              isMacBook ? 'bg-[#5856D6] hover:bg-[#4745C4]' : 'bg-[#6D28D9] hover:bg-[#5B21B6]'
+            }`}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            title="Cấu hình Sheets"
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center transition-colors cursor-pointer ${
+              isDark
+                ? 'bg-slate-800/75 hover:bg-slate-700 text-slate-300 border border-slate-700/80'
+                : isMacBook
+                ? 'bg-white hover:bg-[#F2F2F7] text-[#1D1D1F] border border-[#D1D1D6] shadow-2xs'
+                : 'bg-white hover:bg-[#E5F1FB] text-slate-700 border border-[#ADADAD]'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-1.5">
+        <button
+          type="button"
+          onClick={onManualReset}
+          disabled={isBusy}
+          title="Tải lại dữ liệu từ bộ nhớ, lọc mã trùng lặp và tính toán lại tồn kho & công nợ"
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+            isDark
+              ? 'border-slate-700/80 bg-slate-800/70 hover:bg-slate-800 text-slate-100'
+              : isWinForms
+              ? 'border-[#ADADAD] bg-white hover:bg-[#E5F1FB] hover:border-[#0078D7] text-[#111827]'
+              : isMacBook
+              ? 'border-[#D1D1D6] bg-white hover:bg-[#F2F2F7] text-[#1D1D1F] shadow-2xs'
+              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800 shadow-2xs'
+          }`}
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 shrink-0 ${
+              isDark
+                ? 'text-sky-400'
+                : isWinForms
+                ? 'text-[#0078D7]'
+                : isMacBook
+                ? 'text-[#007AFF]'
+                : 'text-blue-600'
+            } ${isBusy ? 'animate-spin' : ''}`}
+          />
+          <span className="truncate">Làm mới dữ liệu</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onManualPush}
+          disabled={isBusy}
+          title="Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets"
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+            isWinForms
+              ? 'bg-[#0078D7] hover:bg-[#005A9E] border border-[#005A9E]'
+              : isMacBook
+              ? 'bg-[#007AFF] hover:bg-[#0066CC] shadow-2xs'
+              : isDark
+              ? 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+              : 'bg-blue-600 hover:bg-blue-700 shadow-2xs'
+          }`}
+        >
+          <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Đẩy lên Sheets</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onManualPull}
+          disabled={isBusy}
+          title="Tải ngay các đơn hàng và cập nhật mới nhất từ Google Sheets về máy này"
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+            isWinForms
+              ? 'bg-[#107C10] hover:bg-[#0B5A0B] border border-[#0B5A0B]'
+              : isMacBook
+              ? 'bg-[#248A3D] hover:bg-[#1E7533] shadow-2xs'
+              : isDark
+              ? 'bg-[#059669] hover:bg-[#047857]'
+              : 'bg-emerald-600 hover:bg-emerald-700 shadow-2xs'
+          }`}
+        >
+          <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Nhận từ Sheets</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onManualSync2Way}
+          disabled={isBusy}
+          title="Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều"
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+            isWinForms
+              ? 'bg-[#5C2D91] hover:bg-[#4B2378] border border-[#4B2378]'
+              : isMacBook
+              ? 'bg-[#5856D6] hover:bg-[#4745C4] shadow-2xs'
+              : isDark
+              ? 'bg-[#6D28D9] hover:bg-[#5B21B6]'
+              : 'bg-purple-600 hover:bg-purple-700 shadow-2xs'
+          }`}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
+          <span className="truncate">Đồng bộ 2 chiều</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSyncModal}
+          title="Mở bảng cài đặt chi tiết Google Drive & Sheets"
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} border text-xs font-semibold transition-colors cursor-pointer ${
+            isDark
+              ? 'border-slate-700/80 bg-transparent hover:bg-slate-800/80 text-slate-300'
+              : isWinForms
+              ? 'border-[#ADADAD] bg-white hover:bg-[#E5F1FB] hover:border-[#0078D7] text-[#111827]'
+              : isMacBook
+              ? 'border-[#D1D1D6] bg-white hover:bg-[#F2F2F7] text-[#1D1D1F] shadow-2xs'
+              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs'
+          }`}
+        >
+          <Settings
+            className={`w-3.5 h-3.5 shrink-0 ${
+              isDark ? 'text-slate-400' : isMacBook ? 'text-[#6E6E73]' : 'text-slate-500'
+            }`}
+          />
+          <span className="truncate">Cấu hình Sheets</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (uiTheme === 'enterprise_minimal') {
+    const wrapperClass = embedded
+      ? 'pt-3.5 border-t border-[#E5E5EA] space-y-3'
+      : 'bg-white rounded-xl border border-[#E5E5EA] p-4 space-y-3 max-w-full overflow-hidden shadow-2xs';
+
+    return (
+      <div className={wrapperClass}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Status Pills */}
+          <div className="flex items-center gap-2 min-w-0 flex-wrap text-xs">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#0066CC] font-medium shrink-0">
+              <Cloud className="w-3.5 h-3.5 text-[#007AFF] shrink-0" />
+              <span className="truncate max-w-52 sm:max-w-xs">
+                {isDemo
+                  ? 'Dữ liệu Demo (Thử nghiệm)'
+                  : spreadsheetId
+                  ? 'Google Sheets · Đã kết nối'
+                  : 'Lưu cục bộ (Chưa liên kết Sheets)'}
+              </span>
+            </span>
+
+            {autoSyncEnabled && !isDemo && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#ECFDF5] text-[#248A3D] text-[11px] font-semibold border border-[#A7F3D0] shrink-0">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#248A3D]" />
+                <span>Tự động 2 chiều</span>
+              </span>
+            )}
+
+            {currentDeviceName && (
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#6E6E73] text-[11px] font-medium border border-[#E5E5EA] shrink-0">
+                <Smartphone className="w-3 h-3 text-[#6E6E73]" />
+                <span>{currentDeviceName}</span>
+              </span>
+            )}
+
+            <span className="inline-flex items-center gap-1.5 text-xs text-[#6E6E73] lg:ml-1">
+              <Clock className="w-3.5 h-3.5 text-[#8E8E93]" />
+              <span>Cập nhật:</span>
+              <span className="font-medium text-[#1D1D1F] tabular-nums">
+                {isBusy ? (
+                  <span className="inline-flex items-center gap-1 text-[#248A3D]">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    Đang truyền dữ liệu...
+                  </span>
+                ) : (
+                  formattedSyncTime
+                )}
+              </span>
+            </span>
+          </div>
+
+          {/* MacBook Form Sync Actions */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onManualReset}
+              disabled={isBusy}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D1D1D6] bg-white hover:bg-[#F2F2F7] text-[#1D1D1F] font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Tải lại dữ liệu từ bộ nhớ, lọc mã trùng lặp và tính toán lại tồn kho & công nợ"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#007AFF] shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
+              <span>Làm mới</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onManualPush}
+              disabled={isBusy}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066CC] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets"
+            >
+              <UploadCloud className="w-3.5 h-3.5 text-white shrink-0" />
+              <span>Đẩy lên Sheets</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onManualPull}
+              disabled={isBusy}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#248A3D] hover:bg-[#1E7533] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Tải ngay các đơn hàng và cập nhật mới nhất từ Google Sheets về máy này"
+            >
+              <DownloadCloud className="w-3.5 h-3.5 text-white shrink-0" />
+              <span>Nhận từ Sheets</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onManualSync2Way}
+              disabled={isBusy}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5856D6] hover:bg-[#4745C4] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-white shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
+              <span>Đồng bộ 2 chiều</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSyncModal}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D1D1D6] bg-white hover:bg-[#F2F2F7] text-[#1D1D1F] font-medium text-xs transition-colors cursor-pointer"
+              title="Mở bảng cài đặt chi tiết Google Drive & Sheets"
+            >
+              <Settings className="w-3.5 h-3.5 text-[#6E6E73] shrink-0" />
+              <span>Cấu hình Sheets</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4 space-y-3 max-w-full overflow-hidden">

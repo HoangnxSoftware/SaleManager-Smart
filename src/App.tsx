@@ -14,6 +14,7 @@ import {
   AuditLogAction,
   AuditLogEntity,
   DeviceSession,
+  UiTheme,
 } from './types';
 import {
   loadData,
@@ -25,6 +26,7 @@ import {
   getEmptyData,
   getSampleData,
   DEMO_DATABASE_ID,
+  saveUiThemePreference,
 } from './services/storage';
 import {
   syncDataToGoogleSheets,
@@ -94,6 +96,41 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
 
   const [currentTab, setCurrentTab] = useState<MainTab>('sales');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('SALEMANAGER_SIDEBAR_COLLAPSED') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const uiTheme: UiTheme =
+    data.settings?.uiTheme === 'enterprise_minimal'
+      ? 'enterprise_minimal'
+      : data.settings?.uiTheme === 'modern_saas'
+      ? 'modern_saas'
+      : 'classic';
+  const isSaasTheme = uiTheme === 'modern_saas';
+  const isEnterpriseTheme = uiTheme === 'enterprise_minimal';
+
+  useEffect(() => {
+    document.documentElement.setAttribute(
+      'data-ui-theme',
+      isEnterpriseTheme ? 'enterprise-minimal' : isSaasTheme ? 'modern-saas' : 'classic'
+    );
+  }, [isEnterpriseTheme, isSaasTheme]);
+
+  const handleToggleSidebarCollapse = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('SALEMANAGER_SIDEBAR_COLLAPSED', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Modals
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -1155,6 +1192,9 @@ export default function App() {
 
   // Settings & Reset Handlers
   const handleUpdateSettings = (settings: AppSettings) => {
+    if (settings.uiTheme) {
+      saveUiThemePreference(settings.uiTheme);
+    }
     setData((prev) => ({
       ...prev,
       settings,
@@ -1624,136 +1664,157 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-slate-100/70 text-slate-900 flex flex-col font-sans pb-20 md:pb-0 max-w-full overflow-x-hidden">
-      {/* 2. REQUIREMENT: "nếu đăng nhập vào dữ liệu mẫu tạo cảnh báo đỏ đang sử dụng dữ liệu mẫu Demo" */}
-      {data.isDemo && (
-        <div className="bg-rose-600 text-white px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold shadow-md flex items-center justify-between border-b border-rose-700 animate-pulse z-50">
-          <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex items-center justify-between gap-2 sm:gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5 text-yellow-300 shrink-0" />
-              <span className="truncate sm:whitespace-normal">
-                CẢNH BÁO: BẠN ĐANG SỬ DỤNG DỮ LIỆU MẪU (DEMO) — KHÔNG ĐỒNG BỘ LÊN SHEETS!
-              </span>
-            </div>
+  const demoBanner = data.isDemo ? (
+    <div className="bg-rose-600 text-white px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold shadow-md flex items-center justify-between border-b border-rose-700 animate-pulse z-50">
+      <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5 text-yellow-300 shrink-0" />
+          <span className="truncate sm:whitespace-normal">
+            CẢNH BÁO: BẠN ĐANG SỬ DỤNG DỮ LIỆU MẪU (DEMO) — KHÔNG ĐỒNG BỘ LÊN SHEETS!
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenExitConfirm}
+          className="px-2.5 sm:px-3 py-1 bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold rounded-lg shrink-0 cursor-pointer shadow-xs whitespace-nowrap"
+        >
+          Đổi CSDL Thật
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const driveWarningBanner = !googleConnState.isConnected ? (
+    <div
+      className={`px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-bold shadow-md border-b z-30 ${
+        googleConnState.status === 'interrupted'
+          ? 'bg-amber-500 text-slate-950 border-amber-600'
+          : 'bg-rose-600 text-white border-rose-700'
+      }`}
+    >
+      <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {googleConnState.status === 'interrupted' ? (
+            <WifiOff className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+          ) : (
+            <CloudOff className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+          )}
+          <span className="leading-snug">
+            {googleConnState.status === 'interrupted'
+              ? 'CẢNH BÁO: Kết nối Google Drive bị gián đoạn! '
+              : 'CẢNH BÁO: Phiên kết nối Google Drive đã hết hạn! '}
+            {hasPendingSync
+              ? 'Có dữ liệu mới đang chờ đồng bộ lên Google Sheets. Vui lòng kết nối lại để đồng bộ liên tục.'
+              : 'Vui lòng kết nối lại Google Drive để việc đồng bộ dữ liệu được diễn ra liên tục.'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {googleConnState.status === 'interrupted' && (
             <button
               type="button"
-              onClick={handleOpenExitConfirm}
-              className="px-2.5 sm:px-3 py-1 bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold rounded-lg shrink-0 cursor-pointer shadow-xs whitespace-nowrap"
+              disabled={isCheckingGoogleConn || isReconnectingGoogle}
+              onClick={handleRetryDriveCheck}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/90 hover:bg-white text-slate-900 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
             >
-              Đổi CSDL Thật
+              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingGoogleConn ? 'animate-spin' : ''}`} />
+              <span>{isCheckingGoogleConn ? 'Đang kiểm tra...' : 'Kiểm tra lại'}</span>
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            disabled={isReconnectingGoogle}
+            onClick={handleReconnectGoogleDrive}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-black shadow-xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isReconnectingGoogle ? 'animate-spin' : ''}`} />
+            <span>{isReconnectingGoogle ? 'Đang kết nối...' : 'Kết nối lại Google Drive'}</span>
+          </button>
         </div>
-      )}
+      </div>
+    </div>
+  ) : null;
 
-      {/* Top Navbar with prominent Create Order CTA & Drive status */}
-      <Navbar
-        currentUser={currentUser}
-        settings={data.settings}
-        onOpenOrderModal={() => setIsOrderModalOpen(true)}
-        onOpenLoginModal={() => setIsLoginModalOpen(true)}
-        onLogout={handleOpenExitConfirm}
-        onQuickSync={handleQuickSync}
-        isSyncing={isSyncing}
-        lastSyncedAt={data.lastSyncedAt}
-        isDemo={data.isDemo}
-        databaseName={data.databaseName || data.settings.companyName}
-        autoSyncEnabled={autoSyncEnabled}
-        isAutoSyncing={isAutoSyncing}
-        onOpenAuditLog={() => setIsAuditLogOpen(true)}
-        currentDeviceName={currentDeviceNameState}
-        onChangeDeviceName={handleChangeDeviceName}
-        isGoogleAuthenticated={hasGoogleToken}
-        isSpreadsheetLinked={Boolean(data.spreadsheetId)}
-        googleConnectionStatus={googleConnState.status}
-      />
-
-      {/* Persistent Google Drive Interruption / Session Expiry Warning Bar */}
-      {!googleConnState.isConnected && (
-        <div
-          className={`px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-bold shadow-md border-b z-30 ${
-            googleConnState.status === 'interrupted'
-              ? 'bg-amber-500 text-slate-950 border-amber-600'
-              : 'bg-rose-600 text-white border-rose-700'
-          }`}
+  const globalBannerEl = globalBanner ? (
+    <div
+      className={`px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between transition-all ${
+        globalBanner.type === 'success'
+          ? 'bg-emerald-600 text-white'
+          : 'bg-rose-600 text-white'
+      }`}
+    >
+      <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex items-center justify-between gap-2">
+        <span className="truncate">{globalBanner.message}</span>
+        <button
+          onClick={() => setGlobalBanner(null)}
+          className="text-white/80 hover:text-white ml-2 underline cursor-pointer shrink-0"
         >
-          <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              {googleConnState.status === 'interrupted' ? (
-                <WifiOff className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              ) : (
-                <CloudOff className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              )}
-              <span className="leading-snug">
-                {googleConnState.status === 'interrupted'
-                  ? 'CẢNH BÁO: Kết nối Google Drive bị gián đoạn! '
-                  : 'CẢNH BÁO: Phiên kết nối Google Drive đã hết hạn! '}
-                {hasPendingSync
-                  ? 'Có dữ liệu mới đang chờ đồng bộ lên Google Sheets. Vui lòng kết nối lại để đồng bộ liên tục.'
-                  : 'Vui lòng kết nối lại Google Drive để việc đồng bộ dữ liệu được diễn ra liên tục.'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {googleConnState.status === 'interrupted' && (
-                <button
-                  type="button"
-                  disabled={isCheckingGoogleConn || isReconnectingGoogle}
-                  onClick={handleRetryDriveCheck}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/90 hover:bg-white text-slate-900 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isCheckingGoogleConn ? 'animate-spin' : ''}`} />
-                  <span>{isCheckingGoogleConn ? 'Đang kiểm tra...' : 'Kiểm tra lại'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={isReconnectingGoogle}
-                onClick={handleReconnectGoogleDrive}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-black shadow-xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isReconnectingGoogle ? 'animate-spin' : ''}`} />
-                <span>{isReconnectingGoogle ? 'Đang kết nối...' : 'Kết nối lại Google Drive'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          Đóng
+        </button>
+      </div>
+    </div>
+  ) : null;
 
-      {/* Global alert banner */}
-      {globalBanner && (
-        <div
-          className={`px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between transition-all ${
-            globalBanner.type === 'success'
-              ? 'bg-emerald-600 text-white'
-              : 'bg-rose-600 text-white'
-          }`}
-        >
-          <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex items-center justify-between gap-2">
-            <span className="truncate">{globalBanner.message}</span>
-            <button
-              onClick={() => setGlobalBanner(null)}
-              className="text-white/80 hover:text-white ml-2 underline cursor-pointer shrink-0"
-            >
-              Đóng
-            </button>
-          </div>
-        </div>
-      )}
+  const navbarEl = (
+    <Navbar
+      currentUser={currentUser}
+      settings={data.settings}
+      onOpenOrderModal={() => setIsOrderModalOpen(true)}
+      onOpenLoginModal={() => setIsLoginModalOpen(true)}
+      onLogout={handleOpenExitConfirm}
+      onQuickSync={handleQuickSync}
+      isSyncing={isSyncing}
+      lastSyncedAt={data.lastSyncedAt}
+      isDemo={data.isDemo}
+      databaseName={data.databaseName || data.settings.companyName}
+      autoSyncEnabled={autoSyncEnabled}
+      isAutoSyncing={isAutoSyncing}
+      onOpenAuditLog={() => setIsAuditLogOpen(true)}
+      currentDeviceName={currentDeviceNameState}
+      onChangeDeviceName={handleChangeDeviceName}
+      isGoogleAuthenticated={hasGoogleToken}
+      isSpreadsheetLinked={Boolean(data.spreadsheetId)}
+      googleConnectionStatus={googleConnState.status}
+      uiTheme={uiTheme}
+      currentTab={currentTab}
+    />
+  );
 
-      {/* Main Container: Expanded for Desktop and optimized for Mobile */}
-      <div className="w-full px-2.5 sm:px-6 lg:px-8 xl:px-10 flex flex-1 gap-4 sm:gap-6 max-w-full overflow-x-hidden">
-        {/* Desktop / Tablet Sidebar */}
-        <Sidebar
-          currentTab={currentTab}
-          onSelectTab={setCurrentTab}
-          currentUser={currentUser}
-          ordersCount={data.orders.length}
-          purchasesCount={data.purchases.length}
-        />
+  const sidebarEl = (
+    <Sidebar
+      currentTab={currentTab}
+      onSelectTab={setCurrentTab}
+      currentUser={currentUser}
+      ordersCount={data.orders.length}
+      purchasesCount={data.purchases.length}
+      settings={data.settings}
+      uiTheme={uiTheme}
+      isCollapsed={isSidebarCollapsed}
+      onToggleCollapse={handleToggleSidebarCollapse}
+      isSyncing={isSyncing}
+      isAutoSyncing={isAutoSyncing}
+      autoSyncEnabled={autoSyncEnabled}
+      lastSyncedAt={data.lastSyncedAt}
+      spreadsheetId={data.spreadsheetId}
+      isDemo={data.isDemo}
+      currentDeviceName={currentDeviceNameState}
+      onManualReset={handleManualResetData}
+      onManualPush={handleManualPush}
+      onManualPull={handleManualPull}
+      onManualSync2Way={handleManualSync2Way}
+      onOpenSyncModal={() => setSyncModalMode('push')}
+    />
+  );
 
-        {/* Tab View Content */}
-        <main className="flex-1 py-3 sm:py-6 min-w-0 max-w-full overflow-x-hidden">
+  const mainContent = (
+    <main
+      className={`flex-1 min-w-0 max-w-full overflow-x-clip ${
+        isEnterpriseTheme
+          ? 'bg-[#F5F5F7] p-4 sm:p-5 lg:p-6'
+          : isSaasTheme
+          ? 'bg-[#F0F0F0] p-2.5 sm:p-4 lg:p-5'
+          : 'py-3 sm:py-6'
+      }`}
+    >
           {currentTab === 'sales' && (
             <SalesManager
               orders={data.orders}
@@ -1774,18 +1835,6 @@ export default function App() {
               onBatchUpdateCustomers={handleBatchUpdateCustomers}
               onAddNewProduct={handleSaveProduct}
               onBatchUpdateProducts={handleBatchUpdateProducts}
-              isSyncing={isSyncing}
-              isAutoSyncing={isAutoSyncing}
-              autoSyncEnabled={autoSyncEnabled}
-              lastSyncedAt={data.lastSyncedAt}
-              spreadsheetId={data.spreadsheetId}
-              isDemo={data.isDemo}
-              currentDeviceName={currentDeviceNameState}
-              onManualReset={handleManualResetData}
-              onManualPush={handleManualPush}
-              onManualPull={handleManualPull}
-              onManualSync2Way={handleManualSync2Way}
-              onOpenSyncModal={() => setSyncModalMode('push')}
             />
           )}
 
@@ -1826,6 +1875,7 @@ export default function App() {
               orders={data.orders}
               purchases={data.purchases}
               debtPayments={data.debtPayments}
+              uiTheme={uiTheme}
               onSaveDebtPayment={handleSaveDebtPayment}
               onDeleteDebtPayment={handleDeleteDebtPayment}
               onBatchUpdateDebtPayments={handleBatchUpdateDebtPayments}
@@ -1845,6 +1895,7 @@ export default function App() {
             <UserManager
               users={data.users}
               currentUser={currentUser}
+              uiTheme={uiTheme}
               onSaveUser={handleSaveUser}
               onDeleteUser={handleDeleteUser}
             />
@@ -1869,7 +1920,48 @@ export default function App() {
             />
           )}
         </main>
-      </div>
+  );
+
+  return (
+    <div
+      className={`min-h-screen text-slate-900 flex font-sans pb-20 md:pb-0 max-w-full overflow-x-clip ${
+        isEnterpriseTheme
+          ? 'flex-row bg-[#F5F5F7]'
+          : isSaasTheme
+          ? 'flex-col bg-[#F0F0F0]'
+          : 'flex-col bg-slate-100/70'
+      }`}
+    >
+      {isEnterpriseTheme ? (
+        <>
+          {/* Full-Height macOS Finder Left Sidebar */}
+          {sidebarEl}
+
+          {/* Right Workspace Column: Top Header + Banners + Main Content */}
+          <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-clip">
+            {demoBanner}
+            {navbarEl}
+            {driveWarningBanner}
+            {globalBannerEl}
+            {mainContent}
+          </div>
+        </>
+      ) : (
+        <>
+          {demoBanner}
+          {navbarEl}
+          {driveWarningBanner}
+          {globalBannerEl}
+          <div
+            className={`w-full flex flex-1 max-w-full overflow-x-clip ${
+              isSaasTheme ? '' : 'px-2.5 sm:px-6 lg:px-8 xl:px-10 gap-4 sm:gap-6'
+            }`}
+          >
+            {sidebarEl}
+            {mainContent}
+          </div>
+        </>
+      )}
 
 
       {/* Global Order Creation Modal triggered from Navbar or anywhere */}
@@ -2016,6 +2108,17 @@ export default function App() {
         onOpenAuditLog={() => setIsAuditLogOpen(true)}
         isGoogleConnected={hasGoogleToken && Boolean(data.spreadsheetId)}
         isDemo={data.isDemo}
+        uiTheme={uiTheme}
+        isSyncing={isSyncing}
+        isAutoSyncing={isAutoSyncing}
+        autoSyncEnabled={autoSyncEnabled}
+        lastSyncedAt={data.lastSyncedAt}
+        spreadsheetId={data.spreadsheetId}
+        currentDeviceName={currentDeviceNameState}
+        onManualReset={handleManualResetData}
+        onManualPush={handleManualPush}
+        onManualPull={handleManualPull}
+        onManualSync2Way={handleManualSync2Way}
       />
     </div>
   );

@@ -1,7 +1,27 @@
-import { AppData, AppSettings, AppUser, Customer, Supplier, Product, Order, PurchaseBill, DebtPayment, DatabaseProfile } from '../types';
+import { AppData, AppSettings, AppUser, Customer, Supplier, Product, Order, PurchaseBill, DebtPayment, DatabaseProfile, UiTheme } from '../types';
 import { DEFAULT_ORDER_CODE_RULES, filterDeletedOrders, mergeDeletedOrders } from './orderCodeService';
 import { idbSaveAppData, idbGetAppData, idbDeleteAppData } from './indexedDbStorage';
 import { DEFAULT_SALES_INVOICE_PRINT_SETTINGS } from '../utils/qrPrintUtils';
+
+const UI_THEME_LOCAL_KEY = 'SALEMANAGER_SMART_UI_THEME_V1';
+
+export function loadSavedUiTheme(): UiTheme {
+  try {
+    const val = localStorage.getItem(UI_THEME_LOCAL_KEY);
+    if (val === 'modern_saas' || val === 'enterprise_minimal') return val;
+    return 'classic';
+  } catch {
+    return 'classic';
+  }
+}
+
+export function saveUiThemePreference(theme: UiTheme): void {
+  try {
+    localStorage.setItem(UI_THEME_LOCAL_KEY, theme);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   companyName: 'CÔNG TY TNHH THƯƠNG MẠI & DỊCH VỤ SMART TECH',
@@ -21,6 +41,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   orderCodeRules: DEFAULT_ORDER_CODE_RULES,
   defaultOrderCodeRuleId: 'rule-dh',
   salesInvoicePrint: DEFAULT_SALES_INVOICE_PRINT_SETTINGS,
+  uiTheme: 'classic',
 };
 
 export const DEFAULT_OFFICIAL_ADMIN_PASSWORD = 'Joeblack0107@';
@@ -834,6 +855,12 @@ function normalizeAppData(data: AppData, targetId: string): AppData {
     ...DEFAULT_SALES_INVOICE_PRINT_SETTINGS,
     ...(data.settings.salesInvoicePrint || {}),
   };
+  data.settings.uiTheme =
+    data.settings.uiTheme === 'modern_saas' || data.settings.uiTheme === 'enterprise_minimal'
+      ? data.settings.uiTheme
+      : data.settings.uiTheme === 'classic'
+      ? 'classic'
+      : loadSavedUiTheme();
   if (!data.users || data.users.length === 0) {
     data.users = targetId === DEMO_DATABASE_ID ? INITIAL_USERS : [createDefaultOfficialAdminUser()];
   }

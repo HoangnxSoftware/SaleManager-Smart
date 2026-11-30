@@ -262,6 +262,8 @@ export interface SalesInvoicePrintSettings {
   qrCustomText: string;
 }
 
+export type UiTheme = 'classic' | 'modern_saas' | 'enterprise_minimal';
+
 export interface AppSettings {
   companyName: string;
   taxCode: string;
@@ -285,6 +287,7 @@ export interface AppSettings {
   orderCodeRules?: OrderCodeRule[]; // Danh sách quy tắc tạo mã đơn bán hàng
   defaultOrderCodeRuleId?: string; // ID quy tắc tạo mã đơn mặc định
   salesInvoicePrint?: SalesInvoicePrintSettings; // Thiết lập in phiếu bán hàng & mã QR
+  uiTheme?: UiTheme; // Giao diện hiển thị: classic (Mặc định) hoặc modern_saas (SaaS Hiện đại)
 }
 
 export interface DatabaseProfile {

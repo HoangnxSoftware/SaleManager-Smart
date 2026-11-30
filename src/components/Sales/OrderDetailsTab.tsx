@@ -1,21 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { Order, OrderItem, AppUser } from '../../types';
+import { Order, OrderItem, AppUser, UiTheme } from '../../types';
 import { formatCurrency, formatNumber, formatDate, formatPaymentMethod } from '../../utils/formatters';
 import { exportOrderDetailsToExcel } from '../../services/excelService';
 import {
   Search,
   FileSpreadsheet,
   Calendar,
-  Filter,
   Eye,
   Edit,
   Check,
   X,
   Layers,
-  ShoppingBag,
-  TrendingUp,
-  Receipt,
-  Sparkles,
   Info,
   Lock,
   ArrowUpDown,
@@ -28,6 +23,7 @@ interface OrderDetailsTabProps {
   currentUser?: AppUser;
   initialStartDate?: string;
   initialEndDate?: string;
+  uiTheme?: UiTheme;
   onSaveOrder: (order: Order) => void;
   onViewOrder: (order: Order) => void;
   onEditOrder: (order: Order) => void;
@@ -47,10 +43,12 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
   currentUser,
   initialStartDate = '',
   initialEndDate = '',
+  uiTheme = 'classic',
   onSaveOrder,
   onViewOrder,
   onEditOrder,
 }) => {
+  const isEnterprise = uiTheme === 'enterprise_minimal';
   const isAdmin = !currentUser || currentUser.role === 'admin';
   const [searchTerm, setSearchTerm] = useState('');
   const [startDate, setStartDate] = useState(initialStartDate);
@@ -335,128 +333,36 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Header & Quick Date Range Presets */}
-      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Header, Expanded Search & Date Range Row */}
+      <div
+        className={
+          isEnterprise
+            ? 'bg-white p-5 rounded-xl border border-[#E5E5EA] space-y-3.5'
+            : 'bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3.5'
+        }
+      >
+        {/* Top Row: Title & Sort / Excel Export */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Layers className="w-5 h-5 text-blue-600" />
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+              {!isEnterprise && <Layers className="w-5 h-5 text-blue-600" />}
+              <h2 className={`text-base sm:text-lg font-bold tracking-tight ${isEnterprise ? 'text-[#1D1D1F]' : 'text-[#0F172A]'}`}>
                 Chi tiết Đơn hàng & Mặt hàng (Từ ngày đến ngày)
               </h2>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Tra cứu, lọc và phân tích chi tiết từng mặt hàng của tất cả đơn hàng phát sinh trong khoảng thời gian được chọn
             </p>
           </div>
 
-          {/* Quick Date Presets */}
-          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
-            {[
-              { id: 'all', label: 'Tất cả' },
-              { id: 'today', label: 'Hôm nay' },
-              { id: 'yesterday', label: 'Hôm qua' },
-              { id: '7days', label: '7 ngày qua' },
-              { id: '30days', label: '30 ngày qua' },
-              { id: 'this_month', label: 'Tháng này' },
-              { id: 'last_month', label: 'Tháng trước' },
-              { id: 'this_year', label: 'Năm nay' },
-            ].map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handleApplyPreset(preset.id)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                  activeDatePreset === preset.id
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Filter Inputs & Action Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1">
-            {/* Search */}
-            <div className="relative w-full sm:w-64">
-              <input
-                type="text"
-                placeholder="Tìm mã đơn, KH, MST, mã HH..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 shadow-2xs"
-              />
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-            </div>
-
-            {/* Date Range: Từ ngày -> Đến ngày - Responsive for mobile */}
-            <div className="w-full sm:w-auto bg-slate-50 p-2 sm:p-2 rounded-xl border border-slate-300 shadow-2xs">
-              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:items-end gap-2 sm:gap-2">
-                <div className="min-w-0 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    <span>Từ ngày:</span>
-                  </label>
-                  <div className="flex items-center bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 min-w-0">
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => {
-                        setStartDate(e.target.value);
-                        setActiveDatePreset('custom');
-                      }}
-                      className="w-full min-w-0 text-xs font-medium bg-transparent focus:outline-hidden cursor-pointer"
-                      title="Chọn ngày bắt đầu"
-                    />
-                  </div>
-                </div>
-
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-bold text-slate-700">
-                      Đến ngày:
-                    </label>
-                    {(startDate || endDate) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStartDate('');
-                          setEndDate('');
-                          setActiveDatePreset('all');
-                        }}
-                        className="text-[10px] text-rose-600 hover:underline font-bold cursor-pointer"
-                        title="Xóa lọc ngày"
-                      >
-                        Đặt lại
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 min-w-0">
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => {
-                        setEndDate(e.target.value);
-                        setActiveDatePreset('custom');
-                      }}
-                      className="w-full min-w-0 text-xs font-medium bg-transparent focus:outline-hidden cursor-pointer"
-                      title="Chọn ngày kết thúc"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Sort & Excel Export Button */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {/* Sort by Date or Order Code */}
-            <div className="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-2 text-xs text-slate-700 shadow-2xs shrink-0">
-              <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <div
+              className={`inline-flex items-center gap-1.5 bg-white border px-2.5 py-2 text-xs text-slate-700 shrink-0 ${
+                isEnterprise ? 'border-[#D1D1D6] rounded-lg shadow-2xs' : 'border-slate-300 rounded-xl shadow-2xs'
+              }`}
+            >
+              <ArrowUpDown className={`w-3.5 h-3.5 shrink-0 ${isEnterprise ? 'text-[#007AFF]' : 'text-blue-600'}`} />
               <span className="text-slate-500 font-medium">Sắp xếp:</span>
               <select
                 value={sortField}
@@ -474,7 +380,11 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
               <button
                 type="button"
                 onClick={() => setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-slate-100 hover:bg-blue-100 rounded text-[11px] font-bold text-blue-700 cursor-pointer transition-colors"
+                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-bold cursor-pointer transition-colors ${
+                  isEnterprise
+                    ? 'bg-[#F2F2F7] hover:bg-[#E5F1FF] text-[#007AFF]'
+                    : 'bg-slate-100 hover:bg-blue-100 text-blue-700'
+                }`}
                 title={
                   sortDirection === 'asc'
                     ? 'Đang sắp xếp tăng dần. Bấm để đổi sang giảm dần'
@@ -507,7 +417,11 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                   : 'tat_ca';
                 exportOrderDetailsToExcel(filteredOrdersList, dateLabel);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-emerald-500/20 transition-all cursor-pointer whitespace-nowrap"
+              className={`inline-flex items-center gap-2 px-4 py-2 text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap ${
+                isEnterprise
+                  ? 'rounded-lg bg-[#248A3D] hover:bg-[#1E7533] shadow-2xs'
+                  : 'rounded-xl bg-emerald-600 hover:bg-emerald-700 font-bold shadow-md shadow-emerald-500/20'
+              }`}
               title="Xuất danh sách chi tiết mặt hàng trong khoảng thời gian đã chọn ra file Excel"
             >
               <FileSpreadsheet className="w-4 h-4" />
@@ -516,103 +430,176 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
           </div>
         </div>
 
-        {/* Dynamic Period KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-2">
-          <div className="bg-blue-50/70 border border-blue-200/80 p-3 rounded-xl shadow-2xs">
-            <div className="flex items-center justify-between text-blue-700 text-xs font-semibold mb-1">
-              <span>Đơn hàng trong kỳ</span>
-              <Receipt className="w-4 h-4 text-blue-500" />
+        {/* Row 1: Expanded Search Box (Mã đơn, KH, MST, Mã HH...) */}
+        <div className={`pt-3 border-t ${isEnterprise ? 'border-[#E5E5EA]' : 'border-slate-100'}`}>
+          <div className="relative w-full">
+            <input
+              type="text"
+              placeholder="Tìm kiếm theo Mã đơn, Tên khách hàng, Mã KH, MST, CCCD, Địa chỉ, Mã HH, Tên hàng hóa..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className={`w-full pl-10 pr-9 py-2.5 text-xs sm:text-sm transition-colors ${
+                isEnterprise
+                  ? 'border border-[#D1D1D6] rounded-lg bg-white focus:outline-hidden focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20'
+                  : 'border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 shadow-2xs'
+              }`}
+            />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                title="Xóa từ khóa tìm kiếm"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Từ ngày - Đến ngày cùng hàng với các lựa chọn thời gian nhanh */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+          {/* Date Range: Từ ngày -> Đến ngày */}
+          <div
+            className={`flex flex-wrap sm:flex-nowrap items-center gap-2 px-2.5 py-1.5 border shrink-0 ${
+              isEnterprise
+                ? 'bg-[#F9F9FB] border-[#E5E5EA] rounded-lg'
+                : 'bg-slate-50 border-slate-300 rounded-xl shadow-2xs'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+              <Calendar className={`w-3.5 h-3.5 shrink-0 ${isEnterprise ? 'text-[#007AFF]' : 'text-blue-600'}`} />
+              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Từ ngày:</span>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setActiveDatePreset('custom');
+                }}
+                className="bg-white px-2 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-800 focus:outline-hidden focus:border-blue-500 cursor-pointer min-w-0 w-full sm:w-auto"
+                title="Chọn ngày bắt đầu"
+              />
             </div>
-            <div className="text-lg sm:text-xl font-black text-blue-950 tabular-nums">
-              {kpiStats.orderCount} <span className="text-xs font-normal text-blue-800">đơn</span>
+
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Đến ngày:</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setActiveDatePreset('custom');
+                }}
+                className="bg-white px-2 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-800 focus:outline-hidden focus:border-blue-500 cursor-pointer min-w-0 w-full sm:w-auto"
+                title="Chọn ngày kết thúc"
+              />
             </div>
-            <div className="text-[11px] text-blue-700/80 mt-0.5 font-medium">
-              Gồm {kpiStats.rowCount} mặt hàng
-            </div>
+
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                  setActiveDatePreset('all');
+                }}
+                className="text-[11px] text-rose-600 hover:underline font-bold cursor-pointer whitespace-nowrap px-1"
+                title="Xóa lọc ngày"
+              >
+                Đặt lại
+              </button>
+            )}
           </div>
 
-          <div className="bg-emerald-50/70 border border-emerald-200/80 p-3 rounded-xl shadow-2xs">
-            <div className="flex items-center justify-between text-emerald-700 text-xs font-semibold mb-1">
-              <span>Tổng SL xuất bán</span>
-              <ShoppingBag className="w-4 h-4 text-emerald-500" />
-            </div>
-            <div className="text-lg sm:text-xl font-black text-emerald-950 tabular-nums">
-              {formatNumber(kpiStats.totalQuantity)}
-            </div>
-            <div className="text-[11px] text-emerald-700/80 mt-0.5 font-medium">
-              Sản phẩm theo ĐVT bán
-            </div>
-          </div>
-
-          <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl shadow-2xs">
-            <div className="flex items-center justify-between text-slate-600 text-xs font-semibold mb-1">
-              <span>Doanh thu trước thuế</span>
-              <TrendingUp className="w-4 h-4 text-slate-500" />
-            </div>
-            <div className="text-lg sm:text-xl font-black text-slate-900 tabular-nums truncate">
-              {formatCurrency(kpiStats.totalPreTaxSum)}
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5 font-medium">
-              Chưa gồm thuế GTGT
-            </div>
-          </div>
-
-          <div className="bg-amber-50/70 border border-amber-200/80 p-3 rounded-xl shadow-2xs">
-            <div className="flex items-center justify-between text-amber-700 text-xs font-semibold mb-1">
-              <span>Tổng thuế GTGT</span>
-              <Sparkles className="w-4 h-4 text-amber-500" />
-            </div>
-            <div className="text-lg sm:text-xl font-black text-amber-950 tabular-nums truncate">
-              {formatCurrency(kpiStats.totalVatSum)}
-            </div>
-            <div className="text-[11px] text-amber-700/80 mt-0.5 font-medium">
-              Tất cả các mức thuế suất
-            </div>
-          </div>
-
-          <div className="col-span-2 sm:col-span-1 bg-gradient-to-br from-blue-600 to-indigo-700 text-white p-3 rounded-xl shadow-sm">
-            <div className="flex items-center justify-between text-blue-100 text-xs font-medium mb-1">
-              <span>Tổng tiền thanh toán</span>
-              <Receipt className="w-4 h-4 text-blue-200" />
-            </div>
-            <div className="text-lg sm:text-xl font-black text-white tabular-nums truncate">
-              {formatCurrency(kpiStats.totalPaymentSum)}
-            </div>
-            <div className="text-[11px] text-blue-100 mt-0.5 font-medium">
-              {startDate && endDate ? `${formatDate(startDate)} → ${formatDate(endDate)}` : 'Toàn bộ thời gian'}
-            </div>
+          {/* Quick Date Presets on same row */}
+          <div
+            className={
+              isEnterprise
+                ? 'flex flex-wrap items-center gap-1 p-1 bg-[#F2F2F7] rounded-lg'
+                : 'flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl'
+            }
+          >
+            {[
+              { id: 'all', label: 'Tất cả' },
+              { id: 'today', label: 'Hôm nay' },
+              { id: 'yesterday', label: 'Hôm qua' },
+              { id: '7days', label: '7 ngày qua' },
+              { id: '30days', label: '30 ngày qua' },
+              { id: 'this_month', label: 'Tháng này' },
+              { id: 'last_month', label: 'Tháng trước' },
+              { id: 'this_year', label: 'Năm nay' },
+            ].map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleApplyPreset(preset.id)}
+                className={`px-2.5 py-1 text-xs rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  isEnterprise
+                    ? activeDatePreset === preset.id
+                      ? 'bg-[#007AFF] text-white font-semibold shadow-2xs'
+                      : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-white/70 font-medium'
+                    : activeDatePreset === preset.id
+                    ? 'bg-blue-600 text-white shadow-xs font-semibold'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 font-semibold'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
 
       {/* Helper Guideline Box */}
-      <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2">
-        <Info className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+      <div
+        className={
+          isEnterprise
+            ? 'p-3.5 bg-white border border-[#E5E5EA] rounded-xl text-xs text-[#6E6E73] flex items-start gap-2'
+            : 'p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2'
+        }
+      >
+        <Info className={`w-4 h-4 shrink-0 mt-0.5 ${isEnterprise ? 'text-[#007AFF]' : 'text-blue-700'}`} />
         <span>
-          <strong>Ghi chú kế toán:</strong> Đang xem chi tiết đơn hàng{' '}
+          <strong className={isEnterprise ? 'text-[#1D1D1F]' : ''}>Ghi chú kế toán:</strong> Đang xem chi tiết đơn hàng{' '}
           {startDate && endDate ? (
-            <span className="font-bold underline text-blue-800">từ ngày {formatDate(startDate)} đến ngày {formatDate(endDate)}</span>
+            <span className={`font-bold underline ${isEnterprise ? 'text-[#0F172A]' : 'text-blue-800'}`}>từ ngày {formatDate(startDate)} đến ngày {formatDate(endDate)}</span>
           ) : startDate ? (
-            <span className="font-bold underline text-blue-800">từ ngày {formatDate(startDate)} trở đi</span>
+            <span className={`font-bold underline ${isEnterprise ? 'text-[#0F172A]' : 'text-blue-800'}`}>từ ngày {formatDate(startDate)} trở đi</span>
           ) : endDate ? (
-            <span className="font-bold underline text-blue-800">đến ngày {formatDate(endDate)}</span>
+            <span className={`font-bold underline ${isEnterprise ? 'text-[#0F172A]' : 'text-blue-800'}`}>đến ngày {formatDate(endDate)}</span>
           ) : (
-            <span className="font-bold text-blue-800">toàn bộ các ngày</span>
+            <span className={`font-bold ${isEnterprise ? 'text-[#0F172A]' : 'text-blue-800'}`}>toàn bộ các ngày</span>
           )}
           . Các thông tin tổng quan đơn hàng (Mã KH, Tên KH, MST, CCCD, Địa chỉ, Tổng thành tiền, Tổng tiền thanh toán...) chỉ hiển thị tại dòng đầu tiên của mỗi đơn hàng.
         </span>
       </div>
 
       {/* Main Table: 27 Columns */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <div
+        className={
+          isEnterprise
+            ? 'bg-white rounded-xl border border-[#E2E8F0] overflow-hidden'
+            : 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden'
+        }
+      >
         <div className="overflow-x-auto overflow-y-auto max-h-[72vh] table-scrollbar">
           <table className="w-full text-xs text-left border-collapse min-w-[2250px]">
-            <thead className="sticky top-0 z-20 bg-slate-100 text-slate-700 font-bold uppercase text-[11px] shadow-2xs">
+            <thead
+              className={
+                isEnterprise
+                  ? 'sticky top-0 z-20 bg-[#F8FAFC] text-[#475569] font-semibold text-xs border-b border-[#E2E8F0]'
+                  : 'sticky top-0 z-20 bg-slate-100 text-slate-700 font-bold uppercase text-[11px] shadow-2xs'
+              }
+            >
               <tr className="border-b border-slate-200">
-                <th className="p-3 w-12 text-left sticky left-0 bg-slate-100 z-30">STT</th>
+                <th className={`p-3 w-12 text-left sticky left-0 z-30 ${isEnterprise ? 'bg-[#F8FAFC]' : 'bg-slate-100'}`}>STT</th>
                 <th
                   onClick={() => handleSort('orderCode')}
-                  className="p-3 w-32 text-left sticky left-12 bg-slate-100 z-30 cursor-pointer select-none hover:bg-slate-200 transition-colors group"
+                  className={`p-3 w-32 text-left sticky left-12 z-30 cursor-pointer select-none transition-colors group ${
+                    isEnterprise ? 'bg-[#F8FAFC] hover:bg-[#F1F5F9]' : 'bg-slate-100 hover:bg-slate-200'
+                  }`}
                   title="Bấm để sắp xếp theo Mã đơn"
                 >
                   <div className="inline-flex items-center gap-1">

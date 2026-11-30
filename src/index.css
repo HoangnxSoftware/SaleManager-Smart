@@ -14,6 +14,10 @@
   text-rendering: optimizeLegibility;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body,
 #root,
@@ -82,6 +86,291 @@ th.text-left {
 
 .table-scrollbar::-webkit-scrollbar-thumb:hover {
   background-color: #64748b;
+}
+
+/* ============================================================================
+   UI THEME 2: WINDOWN FORM (Desktop WinForms ERP: Control Gray #F0F0F0,
+   Windows Blue #0078D7 / #005A9E, Sharp 3px Panels & Buttons, DataGridView
+   Gridlines, Tabular Numerals)
+   Scoped to @media screen so A4 Invoice Printing stays untouched.
+   ============================================================================ */
+@media screen {
+  html[data-ui-theme="modern-saas"] body {
+    background-color: #f0f0f0;
+    color: #111827;
+  }
+
+  /* Crisp WinForms GroupBox / Panel Borders (3px corners, etched inner highlight) */
+  html[data-ui-theme="modern-saas"] main .bg-white.rounded-2xl,
+  html[data-ui-theme="modern-saas"] main .bg-white.rounded-xl,
+  html[data-ui-theme="modern-saas"] main .bg-white.rounded-lg {
+    border-radius: 3px;
+    border: 1px solid #c5c8ce;
+    box-shadow: inset 0 1px 0 #ffffff;
+  }
+
+  /* Sharp WinForms 3px Corners on Tab Buttons & Action Buttons */
+  html[data-ui-theme="modern-saas"] main button,
+  html[data-ui-theme="modern-saas"] main label.inline-flex,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button {
+    border-radius: 3px;
+  }
+
+  /* Primary WinForms Action Color (#0078D7 Windows Blue) */
+  html[data-ui-theme="modern-saas"] main button.bg-blue-600,
+  html[data-ui-theme="modern-saas"] main button.bg-indigo-600,
+  html[data-ui-theme="modern-saas"] main button.from-blue-600.to-indigo-600,
+  html[data-ui-theme="modern-saas"] main button.from-blue-600.via-indigo-600,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button.bg-blue-600,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button.bg-indigo-600,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button.from-blue-600.to-indigo-600 {
+    background-image: linear-gradient(to bottom, #1084e0, #0078d7);
+    background-color: #0078d7;
+    border: 1px solid #005a9e;
+    --tw-ring-color: rgba(0, 120, 215, 0.25);
+    box-shadow: none;
+  }
+
+  html[data-ui-theme="modern-saas"] main button.bg-blue-600:hover,
+  html[data-ui-theme="modern-saas"] main button.bg-indigo-600:hover,
+  html[data-ui-theme="modern-saas"] main button.from-blue-600.to-indigo-600:hover,
+  html[data-ui-theme="modern-saas"] main button.from-blue-600.via-indigo-600:hover,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button.bg-blue-600:hover,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button.bg-indigo-600:hover,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] button.from-blue-600.to-indigo-600:hover {
+    background-image: linear-gradient(to bottom, #0078d7, #005a9e);
+    background-color: #005a9e;
+  }
+
+  /* Active Sub-Module Tabs (classic underline fallback) */
+  html[data-ui-theme="modern-saas"] main button.border-b-2.border-blue-600,
+  html[data-ui-theme="modern-saas"] main button.border-b-2.border-indigo-600 {
+    border-color: #0078d7;
+    color: #005a9e;
+    background-color: #e5f1fb;
+  }
+
+  /* Primary Icon Accents & Active Focus Rings */
+  html[data-ui-theme="modern-saas"] main svg.text-blue-600,
+  html[data-ui-theme="modern-saas"] main svg.text-indigo-600 {
+    color: #0078d7;
+  }
+
+  html[data-ui-theme="modern-saas"] input[type="checkbox"],
+  html[data-ui-theme="modern-saas"] input[type="radio"] {
+    accent-color: #0078d7;
+  }
+
+  /* Crisp 2px WinForms TextBox / ComboBox Borders */
+  html[data-ui-theme="modern-saas"] main input:not([type="checkbox"]):not([type="radio"]),
+  html[data-ui-theme="modern-saas"] main select,
+  html[data-ui-theme="modern-saas"] main textarea,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] input:not([type="checkbox"]):not([type="radio"]),
+  html[data-ui-theme="modern-saas"] div[role="dialog"] select,
+  html[data-ui-theme="modern-saas"] div[role="dialog"] textarea {
+    border-radius: 2px;
+    border-color: #abadb3;
+  }
+
+  html[data-ui-theme="modern-saas"] main input:focus,
+  html[data-ui-theme="modern-saas"] main select:focus,
+  html[data-ui-theme="modern-saas"] main textarea:focus {
+    border-color: #0078d7;
+    --tw-ring-color: rgba(0, 120, 215, 0.25);
+  }
+
+  /* WinForms DataGridView Table Styling */
+  html[data-ui-theme="modern-saas"] main table thead {
+    background: linear-gradient(to bottom, #f8fafc, #e6ebf2);
+    color: #1e293b;
+    border-bottom: 2px solid #b8bec8;
+  }
+
+  html[data-ui-theme="modern-saas"] main table thead th {
+    border-right: 1px solid #d1d5db;
+    font-weight: 700;
+    font-size: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  html[data-ui-theme="modern-saas"] main table tbody td {
+    border-bottom: 1px solid #e2e5ea;
+    border-right: 1px solid #eceff4;
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+
+  html[data-ui-theme="modern-saas"] main table tbody tr:nth-child(even) {
+    background-color: #f7f9fc;
+  }
+
+  html[data-ui-theme="modern-saas"] main table tbody tr:hover {
+    background-color: #e5f1fb;
+  }
+
+  /* WinForms Modal Window Framing */
+  html[data-ui-theme="modern-saas"] div[role="dialog"] > div {
+    border-radius: 4px;
+    border: 1px solid #005a9e;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+  }
+
+  /* Tabular Numerals for All Financial Tables & Numeric Columns */
+  html[data-ui-theme="modern-saas"] td,
+  html[data-ui-theme="modern-saas"] th,
+  html[data-ui-theme="modern-saas"] .font-mono,
+  html[data-ui-theme="modern-saas"] .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Financial Numbers: Positive & Negative */
+  html[data-ui-theme="modern-saas"] main td.text-emerald-600,
+  html[data-ui-theme="modern-saas"] main td.text-emerald-700,
+  html[data-ui-theme="modern-saas"] main td.text-emerald-800 {
+    color: #107c10;
+  }
+
+  html[data-ui-theme="modern-saas"] main td.text-rose-600,
+  html[data-ui-theme="modern-saas"] main td.text-rose-700,
+  html[data-ui-theme="modern-saas"] main td.text-red-600,
+  html[data-ui-theme="modern-saas"] main td span.text-rose-600,
+  html[data-ui-theme="modern-saas"] main td span.text-rose-700,
+  html[data-ui-theme="modern-saas"] main td span.text-red-600,
+  html[data-ui-theme="modern-saas"] main .text-red-500 {
+    color: #d13438;
+  }
+
+  /* ============================================================================
+     UI THEME 3: MACBOOK FORM (macOS Desktop Window Design — Workspace #F5F5F7,
+     Frosted Finder Sidebar #ECECEF, Unified Toolbar #FBFBFD, System Blue #007AFF,
+     Crisp 12px White Sheets w/ #E5E5EA Hairline Border & Apple Numbers Tables)
+     Scoped to @media screen so A4 Invoice Printing stays untouched.
+     ============================================================================ */
+  html[data-ui-theme="enterprise-minimal"] body {
+    background-color: #f5f5f7;
+    color: #1d1d1f;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Crisp 12px White macOS Cards & Sheets with hairline #E5E5EA border */
+  html[data-ui-theme="enterprise-minimal"] main .bg-white.rounded-2xl,
+  html[data-ui-theme="enterprise-minimal"] main .bg-white.rounded-xl {
+    border-radius: 12px;
+    border: 1px solid #e5e5ea;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+
+  /* macOS Sheet Dialogs */
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] > div {
+    border-radius: 14px;
+    border: 1px solid #d1d1d6;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.16);
+  }
+
+  /* Primary Module CTAs: macOS System Blue #007AFF */
+  html[data-ui-theme="enterprise-minimal"] main button.from-blue-600.to-indigo-600,
+  html[data-ui-theme="enterprise-minimal"] main button.from-indigo-600.to-purple-600,
+  html[data-ui-theme="enterprise-minimal"] main button.from-teal-600.to-emerald-600,
+  html[data-ui-theme="enterprise-minimal"] main button.bg-blue-600,
+  html[data-ui-theme="enterprise-minimal"] main button.bg-indigo-600,
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] button.bg-blue-600,
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] button.bg-indigo-600,
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] button.from-blue-600.to-indigo-600 {
+    background-image: none;
+    background-color: #007aff;
+    border-color: #007aff;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 122, 255, 0.18);
+    border-radius: 8px;
+    --tw-ring-color: rgba(0, 122, 255, 0.25);
+  }
+
+  html[data-ui-theme="enterprise-minimal"] main button.from-blue-600.to-indigo-600:hover,
+  html[data-ui-theme="enterprise-minimal"] main button.from-indigo-600.to-purple-600:hover,
+  html[data-ui-theme="enterprise-minimal"] main button.from-teal-600.to-emerald-600:hover,
+  html[data-ui-theme="enterprise-minimal"] main button.bg-blue-600:hover,
+  html[data-ui-theme="enterprise-minimal"] main button.bg-indigo-600:hover,
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] button.bg-blue-600:hover,
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] button.bg-indigo-600:hover,
+  html[data-ui-theme="enterprise-minimal"] div[role="dialog"] button.from-blue-600.to-indigo-600:hover {
+    background-color: #0066cc;
+  }
+
+  /* Sync / Export Excel buttons: Apple Green #248A3D */
+  html[data-ui-theme="enterprise-minimal"] main button.bg-emerald-600,
+  html[data-ui-theme="enterprise-minimal"] main button.bg-emerald-700 {
+    background-image: none;
+    background-color: #248a3d;
+    border-color: #248a3d;
+    box-shadow: 0 1px 2px rgba(36, 138, 61, 0.16);
+    border-radius: 8px;
+  }
+
+  html[data-ui-theme="enterprise-minimal"] main button.bg-emerald-600:hover,
+  html[data-ui-theme="enterprise-minimal"] main button.bg-emerald-700:hover {
+    background-color: #1e7533;
+  }
+
+  /* Clean Tabular Numerals for Tables, Amounts & Order Codes */
+  html[data-ui-theme="enterprise-minimal"] td,
+  html[data-ui-theme="enterprise-minimal"] th,
+  html[data-ui-theme="enterprise-minimal"] .font-mono,
+  html[data-ui-theme="enterprise-minimal"] .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Apple Numbers-Style Table Headers & Crisp Hairline Dividers */
+  html[data-ui-theme="enterprise-minimal"] main table thead {
+    background-color: #f9f9fb;
+    color: #6e6e73;
+    text-transform: none;
+    letter-spacing: 0;
+    box-shadow: none;
+    border-bottom: 1px solid #e5e5ea;
+  }
+
+  html[data-ui-theme="enterprise-minimal"] main table thead th {
+    font-weight: 600;
+    font-size: 12px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  html[data-ui-theme="enterprise-minimal"] main table tbody td {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  /* Active Sub-Module Tab Strips */
+  html[data-ui-theme="enterprise-minimal"] main button.border-b-2.border-blue-600,
+  html[data-ui-theme="enterprise-minimal"] main button.border-b-2.border-indigo-600,
+  html[data-ui-theme="enterprise-minimal"] main button.border-b-2.border-teal-600 {
+    border-color: #007aff;
+    color: #007aff;
+    background-color: #ffffff;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+  }
+
+  /* Native macOS System Blue Controls & Focus Rings */
+  html[data-ui-theme="enterprise-minimal"] input[type="checkbox"],
+  html[data-ui-theme="enterprise-minimal"] input[type="radio"] {
+    accent-color: #007aff;
+  }
+
+  html[data-ui-theme="enterprise-minimal"] main input:focus,
+  html[data-ui-theme="enterprise-minimal"] main select:focus,
+  html[data-ui-theme="enterprise-minimal"] main textarea:focus {
+    border-color: #007aff;
+    --tw-ring-color: rgba(0, 122, 255, 0.25);
+  }
+
+  html[data-ui-theme="enterprise-minimal"] main h1,
+  html[data-ui-theme="enterprise-minimal"] main h2 {
+    color: #1d1d1f;
+    letter-spacing: -0.02em;
+  }
 }
 
 /* Print Styles */

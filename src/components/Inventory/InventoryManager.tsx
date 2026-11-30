@@ -69,6 +69,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   onBatchUpdateProducts,
 }) => {
   const confirm = useConfirm();
+  const isEnterprise = settings.uiTheme === 'enterprise_minimal';
   const [activeSubTab, setActiveSubTab] = useState<'purchases' | 'suppliers'>('purchases');
 
   // Excel Purchase Inspection & Sync Modal
@@ -874,13 +875,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className={isEnterprise ? 'space-y-5' : 'space-y-6'}>
       {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <div
+        className={
+          isEnterprise
+            ? 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-[#E2E8F0]'
+            : 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs'
+        }
+      >
         <div>
           <div className="flex items-center gap-2">
-            <Package className="w-6 h-6 text-teal-600" />
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+            {!isEnterprise && <Package className="w-6 h-6 text-teal-600" />}
+            <h1 className={isEnterprise ? 'text-lg sm:text-xl font-bold text-[#0F172A] tracking-tight' : 'text-xl sm:text-2xl font-black text-slate-900 tracking-tight'}>
               Quản lý Kho hàng & Nhập kho
             </h1>
           </div>
@@ -895,114 +902,197 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             setEditingBill(null);
             setIsPurchaseModalOpen(true);
           }}
-          className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-bold text-sm sm:text-base shadow-lg shadow-teal-500/25 transition-all cursor-pointer"
+          className={
+            isEnterprise
+              ? 'inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#007AFF] hover:bg-[#0066CC] text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 shadow-2xs'
+              : 'inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-bold text-sm sm:text-base shadow-lg shadow-teal-500/25 transition-all cursor-pointer'
+          }
         >
-          <Plus className="w-5 h-5" />
-          <span>LẬP PHIẾU NHẬP HÀNG</span>
+          <Plus className={isEnterprise ? 'w-4 h-4' : 'w-5 h-5'} />
+          <span>{isEnterprise ? 'Lập phiếu nhập hàng' : 'LẬP PHIẾU NHẬP HÀNG'}</span>
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200">
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('purchases')}
-          className={`flex items-center gap-2 px-5 py-3 text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'purchases'
-              ? 'border-teal-600 text-teal-700 bg-teal-50/50'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>Bảng Quản lý Nhập hàng ({purchases.length} phiếu / {flattenedPurchaseItems.length} dòng hàng)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('suppliers')}
-          className={`flex items-center gap-2 px-5 py-3 text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'suppliers'
-              ? 'border-teal-600 text-teal-700 bg-teal-50/50'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Danh mục Đơn vị cung cấp ({suppliers.length})</span>
-        </button>
-      </div>
+      {isEnterprise ? (
+        <div className="bg-white rounded-xl border border-[#E2E8F0] p-3 sm:p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('purchases')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                activeSubTab === 'purchases'
+                  ? 'bg-[#0D9488] text-white border-2 border-[#0F766E] font-bold shadow-xs'
+                  : 'bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 border border-teal-300 font-semibold'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Bảng Quản lý Nhập hàng</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('suppliers')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                activeSubTab === 'suppliers'
+                  ? 'bg-[#D97706] text-white border-2 border-[#B45309] font-bold shadow-xs'
+                  : 'bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 border border-amber-300 font-semibold'
+              }`}
+            >
+              <Building2 className="w-4 h-4 shrink-0" />
+              <span>Danh mục Đơn vị cung cấp</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('purchases')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'purchases'
+                ? 'bg-[#0D9488] text-white border-2 border-[#0F766E] font-bold shadow-xs'
+                : 'bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 border border-teal-300 font-semibold'
+            }`}
+          >
+            <Layers className="w-4 h-4 shrink-0" />
+            <span>Bảng Quản lý Nhập hàng</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('suppliers')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'suppliers'
+                ? 'bg-[#D97706] text-white border-2 border-[#B45309] font-bold shadow-xs'
+                : 'bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 border border-amber-300 font-semibold'
+            }`}
+          >
+            <Building2 className="w-4 h-4 shrink-0" />
+            <span>Danh mục Đơn vị cung cấp</span>
+          </button>
+        </div>
+      )}
 
       {activeSubTab === 'purchases' ? (
         <div className="space-y-4">
           {/* Toolbar */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative w-full sm:w-80">
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
+            {/* Row 1: Search Input + Batch/Excel Actions */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-0">
                 <input
                   type="text"
                   placeholder="Tìm kiếm phiếu (Bill No, Tên hàng, Mã HH, NCC)..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-teal-500"
+                  className="w-full pl-9 pr-9 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-teal-500"
                 />
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    title="Xóa từ khóa tìm kiếm"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              {/* Date range filter - Responsive for mobile */}
-              <div className="w-full sm:w-auto bg-slate-50 p-2 sm:p-2 rounded-xl border border-slate-200 text-xs min-w-0">
-                <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:flex sm:items-end gap-2 sm:gap-2 min-w-0">
-                  <div className="min-w-0 space-y-1">
-                    <label className="block text-[11px] font-bold text-slate-600 flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                      <span>Từ ngày:</span>
-                    </label>
-                    <div className="flex items-center bg-white px-2.5 py-1.5 rounded-lg border border-slate-300 min-w-0">
-                      <input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                        className="w-full min-w-0 text-xs bg-transparent font-medium text-slate-800 focus:outline-hidden cursor-pointer"
-                        title="Chọn ngày bắt đầu"
-                      />
-                    </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {/* Batch Delete Purchases - Requirement 6 */}
+                {selectedBillIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBatchDeletePurchases}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer"
+                    title="Xóa các phiếu nhập kho đã chọn"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xóa các phiếu đã chọn ({selectedBillIds.length})</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => exportPurchasesToExcel(purchases)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Kết xuất Excel</span>
+                </button>
+
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Nhập từ Excel</span>
+                  <input
+                    type="file"
+                    accept=".xlsx, .xls"
+                    onChange={handleExcelImport}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={downloadPurchaseTemplate}
+                  className="text-xs text-slate-500 hover:text-teal-600 underline cursor-pointer"
+                >
+                  Tải mẫu Excel
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Từ ngày - Đến ngày (dưới ô Tìm kiếm phiếu) & Missing Info Filters */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-100">
+              {/* Date range filter - below Search box */}
+              <div className="w-full sm:w-auto bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs min-w-0">
+                <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Calendar className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Từ ngày:</span>
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full sm:w-auto min-w-0 bg-white px-2 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-hidden cursor-pointer"
+                      title="Chọn ngày bắt đầu"
+                    />
                   </div>
 
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-[11px] font-bold text-slate-600">
-                        Đến ngày:
-                      </label>
-                      {(startDate || endDate) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStartDate('');
-                            setEndDate('');
-                          }}
-                          className="text-[10px] text-rose-600 hover:underline font-semibold cursor-pointer"
-                          title="Xóa lọc ngày"
-                        >
-                          Xóa lọc
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center bg-white px-2.5 py-1.5 rounded-lg border border-slate-300 min-w-0">
-                      <input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                        className="w-full min-w-0 text-xs bg-transparent font-medium text-slate-800 focus:outline-hidden cursor-pointer"
-                        title="Chọn ngày kết thúc"
-                      />
-                    </div>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Đến ngày:</span>
+                    <input
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className="w-full sm:w-auto min-w-0 bg-white px-2 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-hidden cursor-pointer"
+                      title="Chọn ngày kết thúc"
+                    />
                   </div>
+
+                  {(startDate || endDate) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartDate('');
+                        setEndDate('');
+                      }}
+                      className="text-[11px] text-rose-600 hover:underline font-semibold cursor-pointer whitespace-nowrap px-1"
+                      title="Xóa lọc ngày"
+                    >
+                      Xóa lọc
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Lọc phiếu chưa có mã hàng / đơn vị cung cấp */}
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   value={missingFilter}
                   onChange={(e) => setMissingFilter(e.target.value as any)}
-                  className={`px-3 py-2 border rounded-xl text-xs sm:text-sm cursor-pointer font-medium transition-all ${
+                  className={`px-3 py-1.5 border rounded-xl text-xs cursor-pointer font-medium transition-all ${
                     missingFilter !== 'all'
                       ? 'border-amber-500 bg-amber-50 text-amber-950 font-bold shadow-2xs'
                       : 'border-slate-300 bg-white text-slate-700'
@@ -1071,49 +1161,6 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   </button>
                 )}
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Batch Delete Purchases - Requirement 6 */}
-              {selectedBillIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleBatchDeletePurchases}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer"
-                  title="Xóa các phiếu nhập kho đã chọn"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Xóa các phiếu đã chọn ({selectedBillIds.length})</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => exportPurchasesToExcel(purchases)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Kết xuất Excel</span>
-              </button>
-
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Nhập từ Excel</span>
-                <input
-                  type="file"
-                  accept=".xlsx, .xls"
-                  onChange={handleExcelImport}
-                  className="hidden"
-                />
-              </label>
-
-              <button
-                type="button"
-                onClick={downloadPurchaseTemplate}
-                className="text-xs text-slate-500 hover:text-teal-600 underline cursor-pointer"
-              >
-                Tải mẫu Excel
-              </button>
             </div>
           </div>
 

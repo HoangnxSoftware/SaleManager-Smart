@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Customer, Order, Product, PurchaseBill, AppUser, AppSettings, DebtPayment, DeliveryStatus, DeletedOrderRecord } from '../../types';
 import { formatCurrency, formatDate, formatPaymentMethod, parsePaymentMethod, parseVietnameseNumber } from '../../utils/formatters';
 import {
@@ -31,7 +31,6 @@ import { BatchRegenerateOrderCodeModal } from './BatchRegenerateOrderCodeModal';
 import { OrderPrintModal } from '../Print/OrderPrintModal';
 import { OrderDetailsTab } from './OrderDetailsTab';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
-import { ManualSyncBar } from '../Common/ManualSyncBar';
 import { ErrorBoundary } from '../Common/ErrorBoundary';
 import { useConfirm } from '../../context/ConfirmContext';
 import {
@@ -60,6 +59,8 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ArrowRight,
+  MoreHorizontal,
   X,
   Ban,
   RotateCcw,
@@ -86,19 +87,6 @@ interface SalesManagerProps {
   onBatchUpdateCustomers?: (customers: Customer[]) => void;
   onAddNewProduct?: (product: Product) => void;
   onBatchUpdateProducts?: (products: Product[]) => void;
-  // Sync props
-  isSyncing?: boolean;
-  isAutoSyncing?: boolean;
-  autoSyncEnabled?: boolean;
-  lastSyncedAt?: string;
-  spreadsheetId?: string;
-  isDemo?: boolean;
-  currentDeviceName?: string;
-  onManualReset?: () => void;
-  onManualPush?: () => void;
-  onManualPull?: () => void;
-  onManualSync2Way?: () => void;
-  onOpenSyncModal?: () => void;
 }
 
 export const SalesManager: React.FC<SalesManagerProps> = ({
@@ -120,24 +108,35 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   onBatchUpdateCustomers,
   onAddNewProduct,
   onBatchUpdateProducts,
-  isSyncing = false,
-  isAutoSyncing = false,
-  autoSyncEnabled = true,
-  lastSyncedAt,
-  spreadsheetId,
-  isDemo = false,
-  currentDeviceName = 'Thiết bị này',
-  onManualReset = () => {},
-  onManualPush = () => {},
-  onManualPull = () => {},
-  onManualSync2Way = () => {},
-  onOpenSyncModal = () => {},
 }) => {
   const confirm = useConfirm();
+  const isEnterprise = settings.uiTheme === 'enterprise_minimal';
   const isAdmin = currentUser.role === 'admin';
   const isSalesperson = currentUser.role === 'salesperson';
   const canEditOrder = (order: Order) => order.deliveryStatus !== 'completed' || isAdmin;
   const [activeSubTab, setActiveSubTab] = useState<'orders' | 'order-details' | 'customers'>('orders');
+  const [openRowMenu, setOpenRowMenu] = useState<{
+    orderId: string;
+    top: number;
+    right: number;
+    openUpward: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!openRowMenu) return;
+    const closeMenu = () => setOpenRowMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenu();
+    };
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openRowMenu]);
 
   // Search, filter & sort
   const [searchTerm, setSearchTerm] = useState('');
@@ -1200,104 +1199,505 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
     }
   };
 
+  const openRowMenuOrder = useMemo(
+    () => (openRowMenu ? filteredOrders.find((o) => o.id === openRowMenu.orderId) || null : null),
+    [openRowMenu, filteredOrders]
+  );
+
   return (
-    <div className="space-y-6">
-      {/* Top Banner / Actions Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <ShoppingCart className="w-6 h-6 text-blue-600" />
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-              Quản lý Bán hàng & Đơn hàng
-            </h1>
+    <div className={isEnterprise ? 'space-y-5' : 'space-y-6'}>
+      {isEnterprise ? (
+        <>
+          {/* CARD 1: Module Header */}
+          <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h1 className="text-lg sm:text-xl font-bold text-[#0F172A] tracking-tight">
+                  Quản lý Bán hàng & Đơn hàng
+                </h1>
+                <p className="text-xs sm:text-sm text-[#64748B] mt-0.5">
+                  Tạo đơn, theo dõi giao hàng, quản lý công nợ khách hàng và tính toán giá bán thông minh
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingOrder(null);
+                    setIsOrderFormOpen(true);
+                  }}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#007AFF] hover:bg-[#0066CC] text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer shadow-2xs"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.25]" />
+                  <span>Tạo đơn hàng mới</span>
+                </button>
+              </div>
+            </div>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Tạo đơn, theo dõi giao hàng, công nợ khách hàng và tính toán giá bán thông minh
-          </p>
-        </div>
 
-        {/* Nút Tạo đơn hàng - cực kỳ dễ nhận diện trên cả mobile & desktop */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setEditingOrder(null);
-              setIsOrderFormOpen(true);
-            }}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-sm sm:text-base shadow-lg shadow-blue-500/25 ring-2 ring-blue-500/30 transition-all transform active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
-            <span>TẠO ĐƠN HÀNG MỚI</span>
-          </button>
-        </div>
-      </div>
+          {/* CARD 2: Bordered Colored Tabs + Filters + Clean Toolbar */}
+          <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 sm:p-5 space-y-4">
+            {/* Bordered & Colored Tab Strip + Primary Print/Excel Utilities */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 self-start">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('orders')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                    activeSubTab === 'orders'
+                      ? 'bg-[#1D4ED8] text-white border-2 border-[#1E40AF] font-bold shadow-xs'
+                      : 'bg-blue-50/70 hover:bg-blue-100/80 text-blue-800 border border-blue-300 font-semibold'
+                  }`}
+                >
+                  <ShoppingCart className="w-4 h-4 shrink-0" />
+                  <span>Danh sách Đơn hàng</span>
+                </button>
 
-      {/* Manual Sync Bar: Làm mới, Cập nhật, Đẩy dữ liệu, Nhận dữ liệu thủ công tại màn hình chính */}
-      <ManualSyncBar
-        isSyncing={isSyncing}
-        isAutoSyncing={isAutoSyncing}
-        autoSyncEnabled={autoSyncEnabled}
-        lastSyncedAt={lastSyncedAt}
-        spreadsheetId={spreadsheetId}
-        companyName={settings.companyName}
-        taxCode={settings.taxCode}
-        isDemo={isDemo}
-        currentDeviceName={currentDeviceName}
-        onManualReset={onManualReset}
-        onManualPush={onManualPush}
-        onManualPull={onManualPull}
-        onManualSync2Way={onManualSync2Way}
-        onOpenSyncModal={onOpenSyncModal}
-      />
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('order-details')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                    activeSubTab === 'order-details'
+                      ? 'bg-[#059669] text-white border-2 border-[#047857] font-bold shadow-xs'
+                      : 'bg-emerald-50/70 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-300 font-semibold'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span>Chi tiết đơn hàng</span>
+                </button>
 
-      {/* Tabs: Đơn hàng vs Chi tiết đơn hàng vs Khách hàng */}
-      <div className="flex items-center gap-1 sm:gap-2 border-b border-slate-200 overflow-x-auto no-scrollbar max-w-full pb-0.5">
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('orders')}
-          className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'orders'
-              ? 'border-blue-600 text-blue-600 bg-blue-50/50'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <ShoppingCart className="w-4 h-4" />
-          <span>Danh sách Đơn hàng ({uniqueOrders.length})</span>
-        </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('customers')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                    activeSubTab === 'customers'
+                      ? 'bg-[#7C3AED] text-white border-2 border-[#6D28D9] font-bold shadow-xs'
+                      : 'bg-violet-50/70 hover:bg-violet-100/80 text-violet-800 border border-violet-300 font-semibold'
+                  }`}
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span>Danh mục Khách hàng</span>
+                </button>
+              </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('order-details')}
-          className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'order-details'
-              ? 'border-blue-600 text-blue-600 bg-blue-50/50'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>
-            Chi tiết đơn hàng (
-            {uniqueOrders.reduce((sum, o) => sum + (o.items ? o.items.length : 0), 0)})
-          </span>
-        </button>
+              {activeSubTab === 'orders' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenBatchPrint}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-[#F8FAFC] text-[#0F172A] border border-[#E2E8F0] transition-colors cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span>In đơn ({selectedOrderIds.length || 'Tất cả'})</span>
+                  </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('customers')}
-          className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'customers'
-              ? 'border-blue-600 text-blue-600 bg-blue-50/50'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Danh mục Khách hàng ({customers.length})</span>
-        </button>
-      </div>
+                  <button
+                    type="button"
+                    onClick={() => exportOrdersToExcel(filteredOrders)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Xuất Excel (.xlsx)</span>
+                  </button>
+
+                  {!isSalesperson ? (
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-[#F8FAFC] text-[#0F172A] border border-[#E2E8F0] transition-colors cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Nhập Excel</span>
+                      <input
+                        type="file"
+                        accept=".xlsx, .xls"
+                        onChange={handleExcelImport}
+                        className="hidden"
+                      />
+                    </label>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#F8FAFC] text-[#94A3B8] border border-[#E2E8F0] cursor-not-allowed"
+                      title="Tài khoản Nhân viên bán hàng không được phép nhập đơn hàng từ Excel"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Nhập Excel</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={downloadOrderTemplate}
+                    className="px-2.5 py-1.5 text-xs font-medium text-[#64748B] hover:text-[#0F172A] hover:underline cursor-pointer"
+                  >
+                    Tải mẫu Excel
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {activeSubTab === 'orders' && (
+              <>
+                {/* Search, Status & Creator Filter Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 pt-1">
+                  <div className="sm:col-span-2 lg:col-span-6 relative">
+                    <input
+                      type="text"
+                      placeholder="Tìm theo Mã đơn, Tên KH, Mã KH, Người tạo đơn..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="w-full pl-9 pr-8 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm text-[#0F172A] placeholder:text-[#94A3B8] bg-white focus:outline-hidden focus:border-[#0F172A]"
+                    />
+                    <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        className="absolute right-2.5 top-2.5 text-[#94A3B8] hover:text-[#0F172A] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="lg:col-span-3">
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white cursor-pointer font-medium text-[#334155] focus:outline-hidden focus:border-[#0F172A]"
+                    >
+                      <option value="all">Trạng thái: Tất cả</option>
+                      <option value="red_flagged">Báo đỏ (Chưa có trong danh mục)</option>
+                      <option value="pending">Chờ giao (Mặc định)</option>
+                      <option value="delivering">Đang giao</option>
+                      <option value="completed">Hoàn thành</option>
+                      <option value="cancelled">Đã hủy</option>
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-3">
+                    <select
+                      value={salespersonFilter}
+                      onChange={(e) => setSalespersonFilter(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white cursor-pointer font-medium text-[#334155] focus:outline-hidden focus:border-[#0F172A]"
+                      title="Lọc theo người tạo đơn/bán hàng"
+                    >
+                      <option value="all">Người tạo đơn: Tất cả</option>
+                      {salespeople.map((sp) => (
+                        <option key={sp} value={sp}>
+                          {sp}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Exact Date Inputs & Quick Date Presets (Từ ngày - Đến ngày trước khối Thời gian) */}
+                <div className="pt-3 border-t border-[#E5E5EA] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                  {/* Từ ngày - Đến ngày inline inputs */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="inline-flex items-center gap-2">
+                      <Calendar className="w-3.5 h-3.5 text-[#007AFF]" />
+                      <span className="text-xs font-medium text-[#6E6E73]">Từ ngày</span>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => {
+                          setStartDate(e.target.value);
+                          setActiveDatePreset('custom');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#D1D1D6] bg-white text-xs font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-[#007AFF] cursor-pointer"
+                        title="Chọn ngày bắt đầu"
+                      />
+                    </div>
+                    <div className="inline-flex items-center gap-2">
+                      <span className="text-xs font-medium text-[#6E6E73]">Đến ngày</span>
+                      <input
+                        type="date"
+                        value={endDate}
+                        onChange={(e) => {
+                          setEndDate(e.target.value);
+                          setActiveDatePreset('custom');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#D1D1D6] bg-white text-xs font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-[#007AFF] cursor-pointer"
+                        title="Chọn ngày kết thúc"
+                      />
+                    </div>
+                    {(startDate || endDate) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartDate('');
+                          setEndDate('');
+                          setActiveDatePreset('all');
+                        }}
+                        className="text-xs text-rose-600 hover:underline font-medium cursor-pointer"
+                      >
+                        Xóa lọc
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Khối Thời gian */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6E6E73] mr-1">
+                      <span>Thời gian:</span>
+                    </span>
+                    <div className="inline-flex flex-wrap items-center gap-1 bg-[#F2F2F7] p-1 rounded-lg">
+                      {[
+                        { id: 'all', label: 'Tất cả' },
+                        { id: 'today', label: 'Hôm nay' },
+                        { id: 'yesterday', label: 'Hôm qua' },
+                        { id: 'last_7_days', label: '7 ngày qua' },
+                        { id: 'this_month', label: 'Tháng này' },
+                        { id: 'last_month', label: 'Tháng trước' },
+                        { id: 'this_year', label: 'Năm nay' },
+                      ].map((p) => {
+                        const isSelected = activeDatePreset === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handleApplyDatePreset(p.id)}
+                            className={`px-2.5 py-1 rounded-md text-xs transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#007AFF] text-white font-semibold shadow-2xs'
+                                : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-white/70 font-medium'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tidy Batch Actions Toolbar */}
+                <div className="pt-3 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleSelectAll}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-medium text-[#334155] cursor-pointer"
+                    >
+                      {selectedOrderIds.length > 0 && selectedOrderIds.length === filteredOrders.length ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-[#0F172A]" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5 text-[#94A3B8]" />
+                      )}
+                      <span>Chọn tất cả ({selectedOrderIds.length}/{filteredOrders.length})</span>
+                    </button>
+
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        disabled={selectedOrderIds.length === 0}
+                        onClick={handleBatchComplete}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5] border border-[#A7F3D0] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title="Tích hoàn thành các đơn hàng đã chọn (Chỉ Admin)"
+                      >
+                        <CheckCircle className="w-3.5 h-3.5" />
+                        <span>Hoàn thành hàng loạt</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F8FAFC] text-[#94A3B8] border border-[#E2E8F0] cursor-not-allowed"
+                        title="Chỉ tài khoản Admin mới được phép tích hoàn thành đơn hàng"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Hoàn thành (Admin)</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={selectedOrderIds.length === 0}
+                      onClick={handleBatchCopy}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      title="Sao chép các đơn đã chọn theo thứ tự từ cũ nhất đến mới nhất"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Copy đơn</span>
+                    </button>
+
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        disabled={uniqueOrders.length === 0}
+                        onClick={() => setIsRegenerateCodeModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title="Tạo lại mã đơn hàng loạt theo quy tắc tạo mã"
+                      >
+                        <Hash className="w-3.5 h-3.5 text-[#64748B]" />
+                        <span>Tạo lại mã đơn</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F8FAFC] text-[#94A3B8] border border-[#E2E8F0] cursor-not-allowed"
+                        title="Chỉ tài khoản Admin mới được phép tạo lại mã đơn hàng loạt"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Tạo lại mã đơn (Admin)</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={selectedOrderIds.length === 0}
+                      onClick={handleBatchCancel}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6] border border-[#FECDD3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      title="Đánh dấu các đơn đã chọn là ĐÃ HỦY"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>Đánh dấu Hủy ({selectedOrderIds.length})</span>
+                    </button>
+
+                    {selectedOrderIds.some((id) => orders.find((o) => o.id === id)?.deliveryStatus === 'cancelled') && (
+                      <button
+                        type="button"
+                        onClick={handleBatchRestore}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7] border border-[#FDE68A] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Khôi phục đơn đã hủy</span>
+                      </button>
+                    )}
+
+                    {currentUser.role === 'admin' && selectedOrderIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleBatchDeleteOrders}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                        title="Chỉ tài khoản Admin mới có quyền xóa đơn hàng"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Xóa ({selectedOrderIds.length})</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!isSalesperson ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsRecalcModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7] border border-[#FDE68A] cursor-pointer"
+                        title="Mở bảng xem trước chi tiết tính lại giá bán theo khoảng ngày"
+                      >
+                        <Calculator className="w-3.5 h-3.5" />
+                        <span>Tùy chỉnh tính giá</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F8FAFC] text-[#94A3B8] border border-[#E2E8F0] cursor-not-allowed"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Tùy chỉnh tính giá</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab('order-details')}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#EEF2FF] text-[#4338CA] hover:bg-[#E0E7FF] border border-[#C7D2FE] cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>
+                        Xem chi tiết mặt hàng
+                        {startDate || endDate ? ` (${filteredOrders.length} đơn)` : ''}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Top Banner / Actions Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <div>
+              <div className="flex items-center gap-2">
+                <ShoppingCart className="w-6 h-6 text-blue-600" />
+                <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                  Quản lý Bán hàng & Đơn hàng
+                </h1>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                Tạo đơn, theo dõi giao hàng, công nợ khách hàng và tính toán giá bán thông minh
+              </p>
+            </div>
+
+            {/* Nút Tạo đơn hàng - cực kỳ dễ nhận diện trên cả mobile & desktop */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingOrder(null);
+                  setIsOrderFormOpen(true);
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-sm sm:text-base shadow-lg shadow-blue-500/25 ring-2 ring-blue-500/30 transition-all transform active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-5 h-5 stroke-[2.5]" />
+                <span>TẠO ĐƠN HÀNG MỚI</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Tabs: Đơn hàng vs Chi tiết đơn hàng vs Khách hàng */}
+          <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('orders')}
+              className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${
+                activeSubTab === 'orders'
+                  ? 'bg-[#1D4ED8] text-white border-2 border-[#1E40AF] font-bold shadow-xs'
+                  : 'bg-blue-50/70 hover:bg-blue-100/80 text-blue-800 border border-blue-300 font-semibold'
+              }`}
+            >
+              <ShoppingCart className="w-4 h-4 shrink-0" />
+              <span>Danh sách Đơn hàng</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('order-details')}
+              className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${
+                activeSubTab === 'order-details'
+                  ? 'bg-[#059669] text-white border-2 border-[#047857] font-bold shadow-xs'
+                  : 'bg-emerald-50/70 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-300 font-semibold'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Chi tiết đơn hàng</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('customers')}
+              className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${
+                activeSubTab === 'customers'
+                  ? 'bg-[#7C3AED] text-white border-2 border-[#6D28D9] font-bold shadow-xs'
+                  : 'bg-violet-50/70 hover:bg-violet-100/80 text-violet-800 border border-violet-300 font-semibold'
+              }`}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Danh mục Khách hàng</span>
+            </button>
+          </div>
+        </>
+      )}
 
       {activeSubTab === 'orders' ? (
-        <div className="space-y-4">
-          {/* Controls & Batch Action Bar */}
+        <div className={isEnterprise ? 'space-y-4' : 'space-y-4'}>
+          {/* Controls & Batch Action Bar (Classic / Modern SaaS only; Enterprise uses Card 2 above) */}
+          {!isEnterprise && (
           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
             {/* Top filter row: Search, Status, Salesperson */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
@@ -1356,49 +1756,17 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               </div>
             </div>
 
-            {/* Redesigned Date Filter Strip: Presets & Custom Date Range */}
-            <div className="p-3 bg-gradient-to-r from-slate-50 via-blue-50/30 to-indigo-50/20 rounded-xl border border-slate-200/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-              {/* Presets Pills */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mr-1 shrink-0">
-                  <Calendar className="w-4 h-4 text-blue-600" />
-                  <span>Thời gian:</span>
-                </div>
-                {[
-                  { id: 'all', label: 'Tất cả' },
-                  { id: 'today', label: 'Hôm nay' },
-                  { id: 'yesterday', label: 'Hôm qua' },
-                  { id: 'last_7_days', label: '7 ngày qua' },
-                  { id: 'this_month', label: 'Tháng này' },
-                  { id: 'last_month', label: 'Tháng trước' },
-                  { id: 'this_year', label: 'Năm nay' },
-                ].map((p) => {
-                  const isSelected = activeDatePreset === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleApplyDatePreset(p.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-blue-600 text-white shadow-xs font-bold ring-2 ring-blue-500/20'
-                          : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/80'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Exact Date Inputs + Reset + Count indicator - Responsive for mobile */}
+            {/* Redesigned Date Filter Strip: Custom Date Range (Từ ngày - Đến ngày) BEFORE Thời gian Presets */}
+            <div className="p-3 bg-gradient-to-r from-slate-50 via-blue-50/30 to-indigo-50/20 rounded-xl border border-slate-200/80 space-y-2.5">
+              {/* Row 1: Exact Date Inputs (Từ ngày - Đến ngày) + Sort & Count */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 w-full min-w-0">
-                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 w-full sm:w-auto min-w-0">
-                  <div className="min-w-0 space-y-1">
-                    <label className="block text-[11px] font-bold text-slate-600">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto min-w-0">
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
+                    <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
                       Từ ngày:
                     </label>
-                    <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0">
+                    <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0 flex-1 sm:flex-initial">
                       <input
                         type="date"
                         value={startDate}
@@ -1412,27 +1780,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     </div>
                   </div>
 
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-[11px] font-bold text-slate-600">
-                        Đến ngày:
-                      </label>
-                      {(startDate || endDate) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStartDate('');
-                            setEndDate('');
-                            setActiveDatePreset('all');
-                          }}
-                          className="text-[10px] text-rose-600 hover:underline font-semibold cursor-pointer"
-                          title="Xóa lọc ngày"
-                        >
-                          Xóa lọc
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0">
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                      Đến ngày:
+                    </label>
+                    <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0 flex-1 sm:flex-initial">
                       <input
                         type="date"
                         value={endDate}
@@ -1445,9 +1797,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       />
                     </div>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
                   {(startDate || endDate) && (
                     <button
                       type="button"
@@ -1456,12 +1806,15 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                         setEndDate('');
                         setActiveDatePreset('all');
                       }}
-                      className="text-xs text-rose-600 font-semibold hover:underline sm:hidden cursor-pointer"
+                      className="text-xs text-rose-600 hover:underline font-semibold cursor-pointer whitespace-nowrap px-1"
+                      title="Xóa lọc ngày"
                     >
-                      Xóa lọc ngày
+                      Xóa lọc
                     </button>
                   )}
+                </div>
 
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
                   {/* Sort Order List by Date or Order Code */}
                   <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 shadow-2xs shrink-0">
                     <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -1509,6 +1862,38 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     <span className="text-slate-500 font-normal">/ {uniqueOrders.length} đơn</span>
                   </div>
                 </div>
+              </div>
+
+              {/* Row 2: Thời gian Presets Pills */}
+              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-200/70">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mr-1 shrink-0">
+                  <span>Thời gian:</span>
+                </div>
+                {[
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'today', label: 'Hôm nay' },
+                  { id: 'yesterday', label: 'Hôm qua' },
+                  { id: 'last_7_days', label: '7 ngày qua' },
+                  { id: 'this_month', label: 'Tháng này' },
+                  { id: 'last_month', label: 'Tháng trước' },
+                  { id: 'this_year', label: 'Năm nay' },
+                ].map((p) => {
+                  const isSelected = activeDatePreset === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleApplyDatePreset(p.id)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-blue-600 text-white shadow-xs font-bold ring-2 ring-blue-500/20'
+                          : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/80'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1723,14 +2108,84 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               </div>
             </div>
           </div>
+          )}
 
-          {/* Orders Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden max-w-full">
+          {/* CARD 3: Orders Table */}
+          <div
+            className={
+              isEnterprise
+                ? 'bg-white rounded-xl border border-[#E2E8F0] overflow-hidden max-w-full'
+                : 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden max-w-full'
+            }
+          >
+            {isEnterprise && (
+              <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm sm:text-base font-bold text-[#0F172A]">
+                      Danh sách Đơn hàng
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0] tabular-nums">
+                      {filteredOrders.length} / {uniqueOrders.length} đơn
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    Đang chọn: <strong className="text-[#0F172A] tabular-nums">{selectedOrderIds.length}</strong> đơn hàng
+                    <span className="hidden sm:inline"> · Bấm &ldquo;Xem chi tiết →&rdquo; hoặc nút ⋯ để xử lý nhanh</span>
+                  </p>
+                </div>
+
+                {/* Quick Sort Control */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 bg-white border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs text-[#334155]">
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                    <span className="text-[#64748B] font-medium">Sắp xếp:</span>
+                    <select
+                      value={orderSortField}
+                      onChange={(e) => {
+                        const nextField = e.target.value as 'orderDate' | 'orderCode';
+                        setOrderSortField(nextField);
+                        setOrderSortDirection(nextField === 'orderDate' ? 'desc' : 'asc');
+                      }}
+                      className="bg-transparent font-semibold text-[#0F172A] focus:outline-hidden cursor-pointer"
+                      aria-label="Sắp xếp danh sách đơn hàng theo"
+                    >
+                      <option value="orderDate">Ngày tháng</option>
+                      <option value="orderCode">Mã đơn</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setOrderSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#F1F5F9] hover:bg-[#E2E8F0] rounded text-[11px] font-semibold text-[#0F172A] cursor-pointer transition-colors"
+                    >
+                      {orderSortDirection === 'asc' ? (
+                        <>
+                          <ArrowUp className="w-3 h-3" />
+                          <span>Tăng</span>
+                        </>
+                      ) : (
+                        <>
+                          <ArrowDown className="w-3 h-3" />
+                          <span>Giảm</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="overflow-x-auto overflow-y-auto max-h-[68vh] max-w-full overscroll-contain table-scrollbar">
               <table className="w-full text-xs sm:text-sm text-left border-collapse">
-                <thead className="sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs tracking-wider shadow-xs border-b border-slate-200">
+                <thead
+                  className={
+                    isEnterprise
+                      ? 'sticky top-0 z-20 bg-[#F8FAFC] text-[#475569] font-semibold text-xs border-b border-[#E2E8F0]'
+                      : 'sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs tracking-wider shadow-xs border-b border-slate-200'
+                  }
+                >
                   <tr>
-                    <th className="p-3 text-left w-10">
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-left w-10' : 'p-3 text-left w-10'}>
                       <input
                         type="checkbox"
                         checked={selectedOrderIds.length > 0 && selectedOrderIds.length === filteredOrders.length}
@@ -1740,16 +2195,20 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     </th>
                     <th
                       onClick={() => handleOrderSort('orderCode')}
-                      className="p-3 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group"
+                      className={
+                        isEnterprise
+                          ? 'py-3 px-3.5 text-left cursor-pointer select-none hover:bg-[#F1F5F9] transition-colors group'
+                          : 'p-3 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group'
+                      }
                       title="Bấm để sắp xếp theo Mã đơn"
                     >
                       <div className="inline-flex items-center gap-1">
                         <span>Mã đơn</span>
                         {orderSortField === 'orderCode' ? (
                           orderSortDirection === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            <ArrowUp className="w-3.5 h-3.5 text-[#0F172A]" />
                           ) : (
-                            <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            <ArrowDown className="w-3.5 h-3.5 text-[#0F172A]" />
                           )
                         ) : (
                           <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
@@ -1758,33 +2217,37 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     </th>
                     <th
                       onClick={() => handleOrderSort('orderDate')}
-                      className="p-3 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group"
+                      className={
+                        isEnterprise
+                          ? 'py-3 px-3.5 text-left cursor-pointer select-none hover:bg-[#F1F5F9] transition-colors group'
+                          : 'p-3 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group'
+                      }
                       title="Bấm để sắp xếp theo Ngày tháng"
                     >
                       <div className="inline-flex items-center gap-1">
                         <span>Ngày tháng</span>
                         {orderSortField === 'orderDate' ? (
                           orderSortDirection === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            <ArrowUp className="w-3.5 h-3.5 text-[#0F172A]" />
                           ) : (
-                            <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            <ArrowDown className="w-3.5 h-3.5 text-[#0F172A]" />
                           )
                         ) : (
                           <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
                         )}
                       </div>
                     </th>
-                    <th className="p-3 text-left min-w-44">Khách hàng</th>
-                    <th className="p-3 text-left">Tổng tiền TT</th>
-                    <th className="p-3 text-left">Đã trả</th>
-                    <th className="p-3 text-left">Còn nợ</th>
-                    <th className="p-3 text-left">Phương thức TT</th>
-                    <th className="p-3 text-left">Trạng thái giao</th>
-                    <th className="p-3 text-left min-w-32">Thao tác</th>
-                    <th className="p-3 text-left min-w-40">Người tạo đơn/Bán hàng</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-left min-w-44' : 'p-3 text-left min-w-44'}>Khách hàng</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-right' : 'p-3 text-left'}>Tổng tiền TT</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-right' : 'p-3 text-left'}>Đã trả</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-right' : 'p-3 text-left'}>Còn nợ</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-center' : 'p-3 text-left'}>Phương thức TT</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-center' : 'p-3 text-left'}>Trạng thái giao</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-center min-w-36' : 'p-3 text-left min-w-32'}>Thao tác</th>
+                    <th className={isEnterprise ? 'py-3 px-3.5 text-left min-w-40' : 'p-3 text-left min-w-40'}>Người tạo đơn/Bán hàng</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className={isEnterprise ? 'divide-y divide-[#F1F5F9]' : 'divide-y divide-slate-100'}>
                   {filteredOrders.length === 0 ? (
                     <tr>
                       <td colSpan={11} className="p-12 text-center text-slate-400">
@@ -1809,17 +2272,21 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       return (
                         <tr
                           key={order.id}
-                          className={`hover:bg-blue-50/40 transition-colors ${
+                          className={`transition-colors ${
                             isCancelled
                               ? 'bg-slate-50/80 opacity-75 hover:bg-slate-100/80 border-l-4 border-l-rose-400'
                               : isOrderRedFlagged
                               ? 'bg-rose-50/50 hover:bg-rose-50/80 border-l-4 border-l-rose-500'
                               : isSelected
-                              ? 'bg-blue-50/60'
-                              : ''
+                              ? isEnterprise
+                                ? 'bg-[#F8FAFC]'
+                                : 'bg-blue-50/60'
+                              : isEnterprise
+                              ? 'hover:bg-[#F8FAFC]'
+                              : 'hover:bg-blue-50/40'
                           }`}
                         >
-                          <td className="p-3 text-center">
+                          <td className={isEnterprise ? 'py-3 px-3.5 text-center' : 'p-3 text-center'}>
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -1827,7 +2294,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                             />
                           </td>
-                          <td className="p-3 font-mono font-bold text-blue-700 whitespace-nowrap">
+                          <td
+                            className={`whitespace-nowrap font-mono tabular-nums ${
+                              isEnterprise ? 'py-3 px-3.5 font-semibold text-[#0F172A]' : 'p-3 font-bold text-blue-700'
+                            }`}
+                          >
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <button
                                 type="button"
@@ -1835,26 +2306,27 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   setViewingOrder(order);
                                   setIsDetailModalOpen(true);
                                 }}
-                                className={`inline-flex items-center gap-1 hover:text-blue-900 hover:underline cursor-pointer group text-left ${
-                                  isCancelled ? 'line-through text-slate-500' : ''
-                                }`}
+                                className={`inline-flex items-center gap-1 hover:underline cursor-pointer group text-left ${
+                                  isEnterprise ? 'hover:text-[#059669]' : 'hover:text-blue-900'
+                                } ${isCancelled ? 'line-through text-slate-500' : ''}`}
                                 title="Bấm để xem chi tiết đơn hàng"
                               >
                                 <span>{order.orderCode}</span>
-                                <Eye className="w-3.5 h-3.5 text-blue-400 group-hover:text-blue-700 opacity-60 group-hover:opacity-100 transition-opacity" />
+                                {!isEnterprise && (
+                                  <Eye className="w-3.5 h-3.5 text-blue-400 group-hover:text-blue-700 opacity-60 group-hover:opacity-100 transition-opacity" />
+                                )}
                               </button>
                               {isCancelled && (
                                 <span
-                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded font-black bg-rose-600 text-white shadow-2xs"
+                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-[#FFF1F2] text-[#BE123C] border border-[#FECDD3]"
                                   title="Đơn hàng này đã bị hủy: không trừ tồn kho và không tính vào công nợ"
                                 >
-                                  <Ban className="w-2.5 h-2.5 shrink-0" />
                                   ĐÃ HỦY
                                 </span>
                               )}
                               {order.rootCode && (
                                 <span
-                                  className="inline-flex items-center text-[10px] px-1.5 py-0.2 rounded font-mono font-normal bg-slate-100 text-slate-600 border border-slate-200"
+                                  className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded font-mono font-normal bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]"
                                   title="Mã gốc quy chiếu tự sinh để đồng bộ chuẩn xác giữa các thiết bị"
                                 >
                                   Gốc: {order.rootCode}
@@ -1862,7 +2334,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               )}
                               {isOrderRedFlagged && (
                                 <span
-                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-black bg-rose-600 text-white shadow-2xs animate-pulse"
+                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-rose-600 text-white"
                                   title={`Đơn hàng có thông tin chưa trong danh mục: ${isCustomerUncataloged ? 'Khách hàng mới chưa có trong DM. ' : ''}${hasUncatalogedProds ? `Mã hàng chưa có trong DM: ${uncatalogedItemCodes.join(', ')}` : ''}`}
                                 >
                                   <AlertTriangle className="w-3 h-3 text-rose-200 shrink-0" />
@@ -1871,12 +2343,12 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="p-3 text-slate-600 whitespace-nowrap">
+                          <td className={`${isEnterprise ? 'py-3 px-3.5' : 'p-3'} text-slate-600 whitespace-nowrap tabular-nums`}>
                             {formatDate(order.orderDate)}
                           </td>
-                          <td className="p-3">
-                            <div className="font-semibold text-slate-900">{order.customerName}</div>
-                            <div className="text-[11px] text-slate-500 font-mono flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <td className={isEnterprise ? 'py-3 px-3.5' : 'p-3'}>
+                            <div className="font-semibold text-[#0F172A]">{order.customerName}</div>
+                            <div className="text-[11px] text-[#64748B] font-mono tabular-nums flex items-center gap-1.5 flex-wrap mt-0.5">
                               <span>{order.customerCode} {order.customerTaxCode && `• MST: ${order.customerTaxCode}`}</span>
                               {isCustomerUncataloged && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-300">
@@ -1900,7 +2372,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               </div>
                             )}
                           </td>
-                          <td className="p-3 text-right font-black text-slate-900">
+                          <td className={`${isEnterprise ? 'py-3 px-3.5 font-semibold text-[#0F172A]' : 'p-3 font-black text-slate-900'} text-right tabular-nums`}>
                             {isCancelled ? (
                               <span className="line-through text-slate-400 font-semibold" title="Đơn hàng đã hủy - không tính doanh thu">
                                 {formatCurrency(order.totalAmount)}
@@ -1909,41 +2381,57 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               formatCurrency(order.totalAmount)
                             )}
                           </td>
-                          <td className="p-3 text-right font-semibold text-emerald-600">
+                          <td className={`${isEnterprise ? 'py-3 px-3.5 font-medium text-[#059669]' : 'p-3 font-semibold text-emerald-600'} text-right tabular-nums`}>
                             {formatCurrency(order.paidAmount)}
                           </td>
-                          <td className="p-3 text-right font-semibold">
+                          <td className={`${isEnterprise ? 'py-3 px-3.5 font-medium' : 'p-3 font-semibold'} text-right tabular-nums`}>
                             {isCancelled ? (
                               <span className="text-slate-400 font-medium text-xs bg-slate-100 px-2 py-0.5 rounded">
                                 0 đ (Đã hủy)
                               </span>
                             ) : (
-                              <span className={order.debtAmount > 0 ? 'text-rose-600 font-bold' : 'text-slate-400'}>
+                              <span className={order.debtAmount > 0 ? 'text-rose-600 font-semibold' : 'text-slate-400'}>
                                 {formatCurrency(order.debtAmount)}
                               </span>
                             )}
                           </td>
-                          <td className="p-3 text-center">
+                          <td className={`${isEnterprise ? 'py-3 px-3.5' : 'p-3'} text-center`}>
                             <span
-                              className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${
-                                order.paymentMethod === 'debt_offset'
-                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : 'bg-slate-100 text-slate-700'
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                                isEnterprise
+                                  ? order.paymentMethod === 'debt_offset'
+                                    ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
+                                    : order.paymentMethod === 'transfer'
+                                    ? 'bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]'
+                                    : order.paymentMethod === 'card'
+                                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                    : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                                  : order.paymentMethod === 'debt_offset'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-700 border-transparent'
                               }`}
                             >
                               {formatPaymentMethod(order.paymentMethod)}
                             </span>
                           </td>
-                          <td className="p-3 text-center">
+                          <td className={`${isEnterprise ? 'py-3 px-3.5' : 'p-3'} text-center`}>
                             <span
-                              className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                                order.deliveryStatus === 'pending'
-                                  ? 'bg-amber-100 text-amber-800'
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                isEnterprise
+                                  ? order.deliveryStatus === 'pending'
+                                    ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                                    : order.deliveryStatus === 'delivering'
+                                    ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]'
+                                    : order.deliveryStatus === 'completed'
+                                    ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                                    : 'bg-[#FFF1F2] text-[#BE123C] border border-[#FECDD3]'
+                                  : order.deliveryStatus === 'pending'
+                                  ? 'bg-amber-100 text-amber-800 py-1 font-bold'
                                   : order.deliveryStatus === 'delivering'
-                                  ? 'bg-blue-100 text-blue-800'
+                                  ? 'bg-blue-100 text-blue-800 py-1 font-bold'
                                   : order.deliveryStatus === 'completed'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-rose-100 text-rose-800'
+                                  ? 'bg-emerald-100 text-emerald-800 py-1 font-bold'
+                                  : 'bg-rose-100 text-rose-800 py-1 font-bold'
                               }`}
                             >
                               {order.deliveryStatus === 'pending'
@@ -1955,135 +2443,183 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                 : 'Đã hủy'}
                             </span>
                           </td>
-                          <td className="p-3 text-center">
-                            <div className="flex items-center justify-center gap-1">
-                              {/* View detail */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setViewingOrder(order);
-                                  setIsDetailModalOpen(true);
-                                }}
-                                className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                                title="Xem chi tiết đơn hàng"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-
-                              {/* Quick Complete - CHỈ TÀI KHOẢN ADMIN */}
-                              {isAdmin && order.deliveryStatus !== 'completed' && order.deliveryStatus !== 'cancelled' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickCompleteOrder(order)}
-                                  className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Tích hoàn thành đơn hàng (Chỉ Admin)"
-                                >
-                                  <CheckCircle className="w-4 h-4" />
-                                </button>
-                              )}
-
-                              {/* Edit - KHI ĐÃ HOÀN THÀNH CHỈ ADMIN MỚI SỬA ĐƯỢC */}
-                              {canEditOrder(order) ? (
+                          <td className={`${isEnterprise ? 'py-3 px-3.5' : 'p-3'} text-center`}>
+                            {isEnterprise ? (
+                              <div className="inline-flex items-center justify-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setEditingOrder(order);
-                                    setIsOrderFormOpen(true);
+                                    setViewingOrder(order);
+                                    setIsDetailModalOpen(true);
                                   }}
-                                  className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Chỉnh sửa đơn hàng"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#4338CA] hover:text-[#312E81] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+                                  title="Xem chi tiết đơn hàng"
                                 >
-                                  <Edit className="w-4 h-4" />
+                                  <span>Xem chi tiết</span>
+                                  <ArrowRight className="w-3 h-3" />
                                 </button>
-                              ) : (
                                 <button
                                   type="button"
-                                  disabled
-                                  className="p-1.5 text-amber-500 bg-amber-50/70 rounded-lg cursor-not-allowed opacity-80"
-                                  title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
-                                >
-                                  <Lock className="w-4 h-4" />
-                                </button>
-                              )}
-
-                              {/* Copy */}
-                              <button
-                                type="button"
-                                onClick={() => handleCopyOrder(order)}
-                                className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
-                                title="Copy đơn hàng"
-                              >
-                                <Copy className="w-4 h-4" />
-                              </button>
-
-                              {/* Toggle Cancel / Restore */}
-                              {!(order.deliveryStatus === 'completed' && !isAdmin) && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleCancelOrder(order)}
-                                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                    isCancelled
-                                      ? 'text-amber-600 hover:text-emerald-600 hover:bg-emerald-50'
-                                      : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-                                  }`}
-                                  title={isCancelled ? 'Khôi phục đơn hàng' : 'Đánh dấu hủy đơn hàng (không trừ kho, không tính nợ)'}
-                                >
-                                  {isCancelled ? <RotateCcw className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
-                                </button>
-                              )}
-
-                              {/* Print */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOrdersToPrint([order]);
-                                  setIsPrintModalOpen(true);
-                                }}
-                                className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
-                                title="In phiếu bán hàng"
-                              >
-                                <Printer className="w-4 h-4" />
-                              </button>
-
-                              {/* Delete - CHỈ CHO PHÉP TÀI KHOẢN ADMIN XÓA */}
-                              {currentUser.role === 'admin' && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const ok = await confirm({
-                                      title: 'Xác nhận xóa đơn hàng',
-                                      message: `Bạn có chắc chắn muốn xóa đơn hàng ${order.orderCode} của khách hàng "${order.customerName}"?`,
-                                      confirmText: 'Xóa đơn hàng',
-                                      type: 'danger',
-                                    });
-                                    if (ok) {
-                                      onDeleteOrder(order.id);
+                                  onClick={(e) => {
+                                    if (openRowMenu?.orderId === order.id) {
+                                      setOpenRowMenu(null);
+                                      return;
                                     }
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    const openUpward = window.innerHeight - rect.bottom < 240;
+                                    setOpenRowMenu({
+                                      orderId: order.id,
+                                      top: openUpward ? rect.top - 6 : rect.bottom + 6,
+                                      right: Math.max(12, window.innerWidth - rect.right),
+                                      openUpward,
+                                    });
                                   }}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Xóa đơn hàng (Chỉ Admin)"
+                                  className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                    openRowMenu?.orderId === order.id
+                                      ? 'border-[#0F172A] bg-[#F1F5F9] text-[#0F172A]'
+                                      : 'border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#475569]'
+                                  }`}
+                                  title="Thêm thao tác khác"
                                 >
-                                  <Trash2 className="w-4 h-4" />
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                            </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-center gap-1">
+                                {/* View detail */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setViewingOrder(order);
+                                    setIsDetailModalOpen(true);
+                                  }}
+                                  className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Xem chi tiết đơn hàng"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+
+                                {/* Quick Complete - CHỈ TÀI KHOẢN ADMIN */}
+                                {isAdmin && order.deliveryStatus !== 'completed' && order.deliveryStatus !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickCompleteOrder(order)}
+                                    className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Tích hoàn thành đơn hàng (Chỉ Admin)"
+                                  >
+                                    <CheckCircle className="w-4 h-4" />
+                                  </button>
+                                )}
+
+                                {/* Edit - KHI ĐÃ HOÀN THÀNH CHỈ ADMIN MỚI SỬA ĐƯỢC */}
+                                {canEditOrder(order) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingOrder(order);
+                                      setIsOrderFormOpen(true);
+                                    }}
+                                    className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Chỉnh sửa đơn hàng"
+                                  >
+                                    <Edit className="w-4 h-4" />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="p-1.5 text-amber-500 bg-amber-50/70 rounded-lg cursor-not-allowed opacity-80"
+                                    title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
+                                  >
+                                    <Lock className="w-4 h-4" />
+                                  </button>
+                                )}
+
+                                {/* Copy */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyOrder(order)}
+                                  className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Copy đơn hàng"
+                                >
+                                  <Copy className="w-4 h-4" />
+                                </button>
+
+                                {/* Toggle Cancel / Restore */}
+                                {!(order.deliveryStatus === 'completed' && !isAdmin) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleCancelOrder(order)}
+                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                      isCancelled
+                                        ? 'text-amber-600 hover:text-emerald-600 hover:bg-emerald-50'
+                                        : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                                    }`}
+                                    title={isCancelled ? 'Khôi phục đơn hàng' : 'Đánh dấu hủy đơn hàng (không trừ kho, không tính nợ)'}
+                                  >
+                                    {isCancelled ? <RotateCcw className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
+                                  </button>
+                                )}
+
+                                {/* Print */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOrdersToPrint([order]);
+                                    setIsPrintModalOpen(true);
+                                  }}
+                                  className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
+                                  title="In phiếu bán hàng"
+                                >
+                                  <Printer className="w-4 h-4" />
+                                </button>
+
+                                {/* Delete - CHỈ CHO PHÉP TÀI KHOẢN ADMIN XÓA */}
+                                {currentUser.role === 'admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await confirm({
+                                        title: 'Xác nhận xóa đơn hàng',
+                                        message: `Bạn có chắc chắn muốn xóa đơn hàng ${order.orderCode} của khách hàng "${order.customerName}"?`,
+                                        confirmText: 'Xóa đơn hàng',
+                                        type: 'danger',
+                                      });
+                                      if (ok) {
+                                        onDeleteOrder(order.id);
+                                      }
+                                    }}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Xóa đơn hàng (Chỉ Admin)"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
-                          <td className="p-3">
+                          <td className={isEnterprise ? 'py-3 px-3.5' : 'p-3'}>
                             {(() => {
                               const creatorInfo = getOrderCreator(order);
                               return (
                                 <div className="space-y-0.5">
-                                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">
-                                    <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                  <div
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
+                                      isEnterprise
+                                        ? 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0]'
+                                        : 'rounded-lg font-semibold bg-slate-100 text-slate-800 border-slate-200'
+                                    }`}
+                                  >
+                                    <UserCheck className={`w-3.5 h-3.5 shrink-0 ${isEnterprise ? 'text-[#64748B]' : 'text-blue-600'}`} />
                                     <span>{creatorInfo.name}</span>
                                     {creatorInfo.role && (
                                       <span
-                                        className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase ${
+                                        className={`text-[9px] px-1.5 py-0.2 rounded-full font-semibold ${
                                           creatorInfo.role === 'admin'
-                                            ? 'bg-purple-100 text-purple-700'
+                                            ? 'bg-purple-50 text-purple-700 border border-purple-200'
                                             : creatorInfo.role === 'manager'
-                                            ? 'bg-blue-100 text-blue-700'
-                                            : 'bg-emerald-100 text-emerald-700'
+                                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                         }`}
                                       >
                                         {creatorInfo.role === 'admin' ? 'Admin' : creatorInfo.role === 'manager' ? 'Quản lý' : 'Bán hàng'}
@@ -2114,6 +2650,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
           currentUser={currentUser}
           initialStartDate={startDate}
           initialEndDate={endDate}
+          uiTheme={settings.uiTheme}
           onSaveOrder={onSaveOrder}
           onViewOrder={(order) => {
             setViewingOrder(order);
@@ -2131,7 +2668,13 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       ) : (
         /* Customers Tab */
         <div className="space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div
+            className={
+              isEnterprise
+                ? 'flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-xl border border-[#E2E8F0]'
+                : 'flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs'
+            }
+          >
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative w-full sm:w-72">
                 <input
@@ -2139,28 +2682,34 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                   placeholder="Tìm khách hàng (Tên, Mã, MST, SĐT)..."
                   value={customerSearch}
                   onChange={(e) => setCustomerSearch(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
+                  className={
+                    isEnterprise
+                      ? 'w-full pl-9 pr-4 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm focus:outline-hidden focus:border-[#0F172A]'
+                      : 'w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500'
+                  }
                 />
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
               </div>
 
               {/* Duplicate Tax Filter Toggle */}
               <button
                 type="button"
                 onClick={() => setCustomerFilterDuplicateTax(!customerFilterDuplicateTax)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold transition-all cursor-pointer border ${
+                  isEnterprise ? 'rounded-lg' : 'rounded-xl font-bold'
+                } ${
                   customerFilterDuplicateTax
                     ? 'bg-rose-100 text-rose-800 border-rose-300 ring-2 ring-rose-400 shadow-xs'
                     : duplicateTaxCodes.size > 0
                     ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                    : 'bg-[#F8FAFC] hover:bg-[#F1F5F9] text-slate-600 border-[#E2E8F0]'
                 }`}
                 title="Lọc danh sách các khách hàng có mã số thuế bị trùng nhau"
               >
                 <AlertTriangle className={`w-3.5 h-3.5 ${customerFilterDuplicateTax || duplicateTaxCodes.size > 0 ? 'text-rose-600' : 'text-slate-400'}`} />
                 <span>Lọc trùng MST</span>
                 {duplicateTaxCodes.size > 0 && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
                     customerFilterDuplicateTax ? 'bg-rose-600 text-white' : 'bg-rose-200 text-rose-800'
                   }`}>
                     {duplicateCustomerCount} KH
@@ -2169,7 +2718,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               </button>
 
               {/* Sort selector */}
-              <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-700">
+              <div
+                className={`inline-flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-slate-700 ${
+                  isEnterprise ? 'rounded-lg' : 'rounded-xl'
+                }`}
+              >
                 <span className="text-slate-500 font-medium whitespace-nowrap">Sắp xếp:</span>
                 <select
                   value={customerSortField}
@@ -2185,7 +2738,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                   <button
                     type="button"
                     onClick={() => setCustomerSortDirection(d => d === 'asc' ? 'desc' : 'asc')}
-                    className="p-1 hover:bg-slate-200 rounded text-blue-700 font-bold cursor-pointer transition-colors"
+                    className="p-1 hover:bg-slate-200 rounded text-[#0F172A] font-bold cursor-pointer transition-colors"
                     title={customerSortDirection === 'asc' ? 'Đang tăng dần (A-Z). Bấm chuyển giảm dần (Z-A)' : 'Đang giảm dần (Z-A). Bấm chuyển tăng dần (A-Z)'}
                   >
                     {customerSortDirection === 'asc' ? (
@@ -2203,10 +2756,14 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               <button
                 type="button"
                 onClick={downloadCustomerTemplate}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-colors cursor-pointer"
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium text-xs transition-colors cursor-pointer ${
+                  isEnterprise
+                    ? 'rounded-lg bg-white hover:bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0]'
+                    : 'rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold'
+                }`}
                 title="Tải file mẫu Excel nhập danh mục khách hàng"
               >
-                <Download className="w-4 h-4 text-slate-600" />
+                <Download className="w-3.5 h-3.5 text-slate-600" />
                 <span>Mẫu Excel</span>
               </button>
 
@@ -2214,16 +2771,26 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               <button
                 type="button"
                 onClick={() => exportCustomersToExcel(customers)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold text-xs transition-colors cursor-pointer"
+                className={`flex items-center gap-1.5 px-3 py-2 font-semibold text-xs transition-colors cursor-pointer ${
+                  isEnterprise
+                    ? 'rounded-lg bg-[#059669] hover:bg-[#047857] text-white'
+                    : 'rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
+                }`}
                 title="Xuất danh sách khách hàng ra Excel"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <FileSpreadsheet className={`w-3.5 h-3.5 ${isEnterprise ? 'text-white' : 'text-emerald-600'}`} />
                 <span>Xuất Excel</span>
               </button>
 
               {/* Import from Excel */}
-              <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-xs transition-colors cursor-pointer">
-                <Upload className="w-4 h-4 text-indigo-600" />
+              <label
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium text-xs transition-colors cursor-pointer ${
+                  isEnterprise
+                    ? 'rounded-lg bg-white hover:bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0]'
+                    : 'rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold'
+                }`}
+              >
+                <Upload className={`w-3.5 h-3.5 ${isEnterprise ? 'text-[#64748B]' : 'text-indigo-600'}`} />
                 <span>Nhập Excel</span>
                 <input
                   type="file"
@@ -2240,10 +2807,14 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                   setEditingCustomer(null);
                   setIsCustomerModalOpen(true);
                 }}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs sm:text-sm shadow-sm cursor-pointer"
+                className={`flex items-center gap-1.5 px-4 py-2 text-white font-semibold text-xs sm:text-sm cursor-pointer ${
+                  isEnterprise
+                    ? 'rounded-lg bg-[#0F172A] hover:bg-[#1E293B]'
+                    : 'rounded-xl bg-blue-600 hover:bg-blue-700 shadow-sm'
+                }`}
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Thêm mới</span>
+                <span>Thêm mới</span>
               </button>
             </div>
           </div>
@@ -2267,10 +2838,22 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             </div>
           )}
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div
+            className={
+              isEnterprise
+                ? 'bg-white rounded-xl border border-[#E2E8F0] overflow-hidden'
+                : 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden'
+            }
+          >
             <div className="overflow-x-auto overflow-y-auto max-h-[68vh] table-scrollbar">
               <table className="w-full text-xs sm:text-sm text-left border-collapse">
-                <thead className="sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs shadow-xs border-b border-slate-200">
+                <thead
+                  className={
+                    isEnterprise
+                      ? 'sticky top-0 z-20 bg-[#F8FAFC] text-[#475569] font-semibold text-xs border-b border-[#E2E8F0]'
+                      : 'sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs shadow-xs border-b border-slate-200'
+                  }
+                >
                   <tr>
                     <th className="p-3 w-10 text-left">STT</th>
                     <th
@@ -2597,6 +3180,152 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             }}
           />
         </ErrorBoundary>
+      )}
+
+      {/* Fixed Action Popover Menu for Enterprise Minimal Row Actions */}
+      {isEnterprise && openRowMenu && openRowMenuOrder && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setOpenRowMenu(null)}
+          />
+          <div
+            style={{
+              position: 'fixed',
+              top: openRowMenu.top,
+              right: openRowMenu.right,
+              transform: openRowMenu.openUpward ? 'translateY(-100%)' : undefined,
+            }}
+            className="z-50 w-52 bg-white rounded-xl border border-[#E2E8F0] shadow-lg py-1.5 text-xs text-[#334155]"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setViewingOrder(openRowMenuOrder);
+                setIsDetailModalOpen(true);
+                setOpenRowMenu(null);
+              }}
+              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-[#F8FAFC] text-left font-medium cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-[#64748B]" />
+              <span>Xem chi tiết đơn hàng</span>
+            </button>
+
+            {isAdmin &&
+              openRowMenuOrder.deliveryStatus !== 'completed' &&
+              openRowMenuOrder.deliveryStatus !== 'cancelled' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleQuickCompleteOrder(openRowMenuOrder);
+                    setOpenRowMenu(null);
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-[#ECFDF5] text-[#047857] text-left font-semibold cursor-pointer"
+                >
+                  <CheckCircle className="w-3.5 h-3.5 text-[#059669]" />
+                  <span>Đánh dấu Hoàn thành</span>
+                </button>
+              )}
+
+            {canEditOrder(openRowMenuOrder) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingOrder(openRowMenuOrder);
+                  setIsOrderFormOpen(true);
+                  setOpenRowMenu(null);
+                }}
+                className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-[#F8FAFC] text-left font-medium cursor-pointer"
+              >
+                <Edit className="w-3.5 h-3.5 text-[#64748B]" />
+                <span>Chỉnh sửa đơn hàng</span>
+              </button>
+            ) : (
+              <div className="w-full px-3.5 py-2 flex items-center gap-2.5 text-[#94A3B8] cursor-not-allowed">
+                <Lock className="w-3.5 h-3.5 text-amber-500" />
+                <span>Đã khóa (Chỉ Admin sửa)</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                handleCopyOrder(openRowMenuOrder);
+                setOpenRowMenu(null);
+              }}
+              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-[#F8FAFC] text-left font-medium cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-[#64748B]" />
+              <span>Copy đơn hàng</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOrdersToPrint([openRowMenuOrder]);
+                setIsPrintModalOpen(true);
+                setOpenRowMenu(null);
+              }}
+              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-[#F8FAFC] text-left font-medium cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#64748B]" />
+              <span>In phiếu bán hàng</span>
+            </button>
+
+            {!(openRowMenuOrder.deliveryStatus === 'completed' && !isAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleToggleCancelOrder(openRowMenuOrder);
+                  setOpenRowMenu(null);
+                }}
+                className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left font-medium cursor-pointer ${
+                  openRowMenuOrder.deliveryStatus === 'cancelled'
+                    ? 'hover:bg-[#ECFDF5] text-[#047857]'
+                    : 'hover:bg-[#FFF1F2] text-[#BE123C]'
+                }`}
+              >
+                {openRowMenuOrder.deliveryStatus === 'cancelled' ? (
+                  <>
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Khôi phục đơn hàng</span>
+                  </>
+                ) : (
+                  <>
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>Đánh dấu Hủy đơn</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {currentUser.role === 'admin' && (
+              <>
+                <div className="my-1 border-t border-[#F1F5F9]" />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = openRowMenuOrder;
+                    setOpenRowMenu(null);
+                    const ok = await confirm({
+                      title: 'Xác nhận xóa đơn hàng',
+                      message: `Bạn có chắc chắn muốn xóa đơn hàng ${target.orderCode} của khách hàng "${target.customerName}"?`,
+                      confirmText: 'Xóa đơn hàng',
+                      type: 'danger',
+                    });
+                    if (ok) {
+                      onDeleteOrder(target.id);
+                    }
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-[#FFF1F2] text-[#BE123C] text-left font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Xóa đơn hàng</span>
+                </button>
+              </>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

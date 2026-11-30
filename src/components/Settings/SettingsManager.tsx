@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AppData, AppSettings, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings } from '../../types';
+import { AppData, AppSettings, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings, UiTheme } from '../../types';
 import { syncDataToGoogleSheets, loadDataFromGoogleSheets, getAccessToken, googleSignIn } from '../../services/googleDriveSheets';
 import { DEFAULT_ORDER_CODE_RULES, formatOrderCode } from '../../services/orderCodeService';
 import {
@@ -35,7 +35,9 @@ import {
   Unlock,
   Printer,
   QrCode,
-  CheckSquare
+  CheckSquare,
+  Palette,
+  LayoutDashboard
 } from 'lucide-react';
 
 interface SettingsManagerProps {
@@ -397,6 +399,22 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     }
   };
 
+  const activeUiTheme: UiTheme =
+    form.uiTheme === 'enterprise_minimal'
+      ? 'enterprise_minimal'
+      : form.uiTheme === 'modern_saas'
+      ? 'modern_saas'
+      : 'classic';
+
+  const handleSelectUiTheme = (theme: UiTheme) => {
+    const updated: AppSettings = {
+      ...form,
+      uiTheme: theme,
+    };
+    setForm(updated);
+    onUpdateSettings(updated);
+  };
+
   const handleSaveCompanySettings = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateSettings(form);
@@ -494,19 +512,35 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
           <div className="flex items-center gap-2">
-            <Settings className="w-6 h-6 text-blue-600" />
+            <Settings
+              className={`w-6 h-6 ${
+                activeUiTheme === 'enterprise_minimal'
+                  ? 'text-[#0F172A]'
+                  : activeUiTheme === 'modern_saas'
+                  ? 'text-[#0078D7]'
+                  : 'text-blue-600'
+              }`}
+            />
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
               Cài đặt Hệ thống & Thông tin chung
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Quản lý số thập phân, thông tin pháp nhân đơn vị, phương pháp FIFO và đồng bộ Google Drive / Sheets
+            Quản lý giao diện hiển thị, số thập phân, thông tin pháp nhân đơn vị, thiết lập in phiếu và đồng bộ Google Drive / Sheets
           </p>
         </div>
       </div>
 
       {/* Section 1: Google Drive & Google Sheets Sync Hub & Working Database Management */}
-      <div className="bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900 rounded-2xl p-6 text-white shadow-xl space-y-5">
+      <div
+        className={`rounded-2xl p-6 text-white shadow-xl space-y-5 ${
+          activeUiTheme === 'enterprise_minimal'
+            ? 'bg-[#0F172A] border border-slate-800 shadow-none'
+            : activeUiTheme === 'modern_saas'
+            ? 'bg-gradient-to-br from-[#005A9E] via-[#004C8A] to-[#003966] border border-[#003D6E]'
+            : 'bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900'
+        }`}
+      >
         {data.isDemo && (
           <div className="p-3 bg-rose-500/30 border-2 border-rose-400 rounded-xl text-rose-200 text-xs flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0" />
@@ -1708,6 +1742,269 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               </div>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Section 3.6: Cài đặt Giao diện hiển thị (Theme Selector) */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`p-2 rounded-xl border ${
+                activeUiTheme === 'enterprise_minimal'
+                  ? 'bg-[#007AFF]/10 text-[#007AFF] border-[#007AFF]/30'
+                  : activeUiTheme === 'modern_saas'
+                  ? 'bg-sky-50 text-[#005A9E] border-sky-200'
+                  : 'bg-blue-50 text-blue-600 border-blue-200'
+              }`}
+            >
+              <Palette className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                Cài đặt Giao diện Hiển thị
+              </h2>
+              <p className="text-xs text-slate-500">
+                Chọn phong cách giao diện phù hợp cho toàn bộ phần mềm (áp dụng và lưu tự động ngay khi chọn)
+              </p>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border self-start sm:self-auto ${
+              activeUiTheme === 'enterprise_minimal'
+                ? 'bg-[#007AFF]/10 text-[#007AFF] border-[#007AFF]/30'
+                : activeUiTheme === 'modern_saas'
+                ? 'bg-sky-50 text-[#005A9E] border-sky-200'
+                : 'bg-blue-50 text-blue-700 border-blue-200'
+            }`}
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span>
+              Đang dùng:{' '}
+              {activeUiTheme === 'enterprise_minimal'
+                ? 'Giao diện 3 — MacBook Form'
+                : activeUiTheme === 'modern_saas'
+                ? 'Giao diện 2 — Windown Form'
+                : 'Giao diện 1 — Mặc định'}
+            </span>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Option 1: Classic Theme */}
+          <button
+            type="button"
+            onClick={() => handleSelectUiTheme('classic')}
+            className={`text-left rounded-xl p-4 border-2 transition-all cursor-pointer flex flex-col gap-3 ${
+              activeUiTheme === 'classic'
+                ? 'border-blue-600 bg-blue-50/40 ring-2 ring-blue-500/20'
+                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+            }`}
+          >
+            {/* Visual Mini Preview */}
+            <div className="w-full h-28 rounded-lg border border-slate-200 bg-slate-100/90 p-2 flex gap-2 overflow-hidden">
+              <div className="w-16 shrink-0 space-y-1">
+                <div className="h-5 rounded-lg bg-blue-600 flex items-center px-1.5 gap-1">
+                  <span className="w-2 h-2 rounded-sm bg-white/80" />
+                  <span className="h-1.5 w-8 rounded bg-white/90" />
+                </div>
+                <div className="h-4 rounded-lg bg-white border border-slate-200/70" />
+                <div className="h-4 rounded-lg bg-white border border-slate-200/70" />
+                <div className="h-4 rounded-lg bg-white border border-slate-200/70" />
+              </div>
+              <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+                <div className="h-5 rounded-lg bg-white border border-slate-200 flex items-center justify-between px-2">
+                  <span className="h-1.5 w-12 rounded bg-slate-700" />
+                  <span className="h-3 w-9 rounded bg-blue-600" />
+                </div>
+                <div className="flex-1 rounded-lg bg-white border border-slate-200 p-2 flex flex-col justify-between">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div className="h-6 rounded bg-slate-50 border border-slate-200" />
+                    <div className="h-6 rounded bg-blue-50 border border-blue-200" />
+                    <div className="h-6 rounded bg-emerald-50 border border-emerald-200" />
+                  </div>
+                  <div className="h-2.5 w-3/4 rounded bg-slate-100" />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-2 mt-auto">
+              <div>
+                <span className="font-bold text-sm text-slate-900 block">
+                  Giao diện 1: Cổ điển Xanh dương
+                </span>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Thanh điều hướng sáng nổi trên nền xám nhẹ, màu nhấn xanh dương & indigo truyền thống.
+                </p>
+              </div>
+              <span
+                className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                  activeUiTheme === 'classic'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {activeUiTheme === 'classic' && <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>{activeUiTheme === 'classic' ? 'Đang chọn' : 'Chọn'}</span>
+              </span>
+            </div>
+          </button>
+
+          {/* Option 2: Windown Form Theme */}
+          <button
+            type="button"
+            onClick={() => handleSelectUiTheme('modern_saas')}
+            className={`text-left rounded-xl p-4 border-2 transition-all cursor-pointer flex flex-col gap-3 ${
+              activeUiTheme === 'modern_saas'
+                ? 'border-[#0078D7] bg-sky-50/45 ring-2 ring-[#0078D7]/20'
+                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+            }`}
+          >
+            {/* Visual Mini Preview: Classic Windows Form Desktop App */}
+            <div className="w-full h-28 rounded-[3px] border border-[#005A9E] bg-[#F0F0F0] flex flex-col overflow-hidden">
+              {/* Top Windows Blue Title Bar */}
+              <div className="h-5 bg-gradient-to-b from-[#0A64AD] to-[#004C8A] px-2 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-[1px] bg-white/85" />
+                  <span className="h-1.5 w-14 rounded-[1px] bg-white/95" />
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="h-2.5 w-6 rounded-[2px] bg-white" />
+                  <span className="h-2.5 w-2.5 rounded-[2px] bg-[#D13438]" />
+                </div>
+              </div>
+              <div className="flex-1 flex min-h-0">
+                {/* Left Windows Explorer Panel */}
+                <div className="w-16 shrink-0 bg-[#F4F6F9] border-r border-[#C5C8CE] p-1 space-y-1">
+                  <div className="h-3.5 rounded-[2px] bg-[#CCE4F7] border border-[#0078D7] flex items-center px-1 gap-1">
+                    <span className="w-1.5 h-1.5 rounded-[1px] bg-[#0078D7]" />
+                    <span className="h-1 w-8 rounded-[1px] bg-[#003E73]" />
+                  </div>
+                  <div className="h-3 rounded-[2px] bg-white border border-[#D1D5DB]" />
+                  <div className="h-3 rounded-[2px] bg-white border border-[#D1D5DB]" />
+                </div>
+                {/* Right WinForms GroupBox + DataGridView */}
+                <div className="flex-1 p-1.5 flex flex-col gap-1 min-w-0">
+                  <div className="h-4 rounded-[2px] bg-white border border-[#C5C8CE] flex items-center justify-between px-1.5">
+                    <span className="h-1.5 w-12 rounded-[1px] bg-slate-700" />
+                    <span className="h-2.5 w-8 rounded-[2px] bg-[#0078D7]" />
+                  </div>
+                  <div className="flex-1 rounded-[2px] bg-white border border-[#C5C8CE] overflow-hidden flex flex-col">
+                    <div className="h-3 bg-[#E6EBF2] border-b border-[#B8BEC8] grid grid-cols-3 divide-x divide-[#D1D5DB]" />
+                    <div className="flex-1 grid grid-cols-3 divide-x divide-[#ECEFF4] bg-white">
+                      <div className="p-1 flex items-center justify-center text-[7px] font-bold text-slate-700 tabular-nums">125.000</div>
+                      <div className="p-1 flex items-center justify-center text-[7px] font-bold text-[#107C10] tabular-nums">+42.500</div>
+                      <div className="p-1 flex items-center justify-center text-[7px] font-bold text-[#D13438] tabular-nums">-8.200</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-2 mt-auto">
+              <div>
+                <span className="font-bold text-sm text-slate-900 block">
+                  Giao diện 2: Windown Form
+                </span>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Thanh tiêu đề xanh Windows <code className="font-mono text-[11px]">#005A9E</code>, nền form <code className="font-mono text-[11px]">#F0F0F0</code>, bảng DataGridView kẻ ô rõ nét, nút và khung góc vuông 3px.
+                </p>
+              </div>
+              <span
+                className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                  activeUiTheme === 'modern_saas'
+                    ? 'bg-[#0078D7] text-white'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {activeUiTheme === 'modern_saas' && <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>{activeUiTheme === 'modern_saas' ? 'Đang chọn' : 'Chọn'}</span>
+              </span>
+            </div>
+          </button>
+
+          {/* Option 3: MacBook Form (macOS Desktop Window Design) */}
+          <button
+            type="button"
+            onClick={() => handleSelectUiTheme('enterprise_minimal')}
+            className={`text-left rounded-xl p-4 border-2 transition-all cursor-pointer flex flex-col gap-3 ${
+              activeUiTheme === 'enterprise_minimal'
+                ? 'border-[#007AFF] bg-[#F5F9FF] ring-2 ring-[#007AFF]/20'
+                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+            }`}
+          >
+            {/* Visual Mini Preview: MacBook macOS Window */}
+            <div className="w-full h-28 rounded-xl border border-[#D1D1D6] bg-[#F5F5F7] flex overflow-hidden shadow-2xs">
+              {/* macOS Light Frosted Finder Sidebar with Traffic Lights */}
+              <div className="w-16 shrink-0 bg-[#ECECEF] border-r border-[#D1D1D6] p-1.5 space-y-1">
+                {/* Traffic lights */}
+                <div className="flex items-center gap-0.5 px-0.5 pb-1 border-b border-[#D8D8DD]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF5F56]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FFBD2E]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#27C93F]" />
+                </div>
+                <div className="h-3.5 rounded-md bg-[#007AFF] flex items-center px-1">
+                  <span className="h-1 w-9 rounded bg-white" />
+                </div>
+                <div className="h-3 rounded px-1 flex items-center">
+                  <span className="h-1 w-8 rounded bg-[#8E8E93]" />
+                </div>
+                <div className="h-3 rounded px-1 flex items-center">
+                  <span className="h-1 w-7 rounded bg-[#8E8E93]" />
+                </div>
+              </div>
+              {/* Right macOS Unified Toolbar + Apple Sheets */}
+              <div className="flex-1 flex flex-col min-w-0">
+                <div className="h-5 bg-[#FBFBFD] border-b border-[#E5E5EA] px-2 flex items-center justify-between gap-1">
+                  <span className="h-1.5 w-14 rounded bg-[#8E8E93]" />
+                  <div className="flex items-center gap-1">
+                    <span className="h-2.5 w-6 rounded bg-[#248A3D]" />
+                    <span className="h-2.5 w-7 rounded bg-[#007AFF]" />
+                  </div>
+                </div>
+                <div className="flex-1 p-1.5 space-y-1.5">
+                  <div className="h-5 rounded-md bg-white border border-[#E5E5EA] px-1.5 flex items-center justify-between">
+                    <div className="flex items-center gap-0.5 bg-[#F2F2F7] p-0.5 rounded">
+                      <span className="h-2.5 w-6 rounded bg-white shadow-2xs" />
+                      <span className="h-2.5 w-6 rounded" />
+                    </div>
+                    <span className="h-2.5 w-7 rounded bg-[#007AFF]" />
+                  </div>
+                  <div className="flex-1 rounded-md bg-white border border-[#E5E5EA] p-1.5 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="h-1.5 w-10 rounded bg-[#1D1D1F]" />
+                      <div className="flex gap-1">
+                        <span className="h-2 w-6 rounded-full bg-blue-100" />
+                        <span className="h-2 w-6 rounded-full bg-emerald-100" />
+                      </div>
+                    </div>
+                    <div className="h-2 w-full rounded bg-[#F5F5F7]" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-2 mt-auto">
+              <div>
+                <span className="font-bold text-sm text-slate-900 block">
+                  Giao diện 3: MacBook Form
+                </span>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Thanh điều hướng macOS mờ <code className="font-mono text-[11px]">#ECECEF</code> kèm 3 nút đèn giao thông, thanh công cụ thống nhất, nền <code className="font-mono text-[11px]">#F5F5F7</code> & điểm nhấn xanh Apple <code className="font-mono text-[11px]">#007AFF</code>.
+                </p>
+              </div>
+              <span
+                className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                  activeUiTheme === 'enterprise_minimal'
+                    ? 'bg-[#007AFF] text-white'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {activeUiTheme === 'enterprise_minimal' && <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>{activeUiTheme === 'enterprise_minimal' ? 'Đang chọn' : 'Chọn'}</span>
+              </span>
+            </div>
+          </button>
         </div>
       </div>
 

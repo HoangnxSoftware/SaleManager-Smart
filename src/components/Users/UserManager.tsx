@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { AppUser, UserRole } from '../../types';
+import { AppUser, UserRole, UiTheme } from '../../types';
 import {
   ShieldCheck,
   UserCheck,
@@ -20,6 +20,7 @@ import { useConfirm } from '../../context/ConfirmContext';
 interface UserManagerProps {
   users: AppUser[];
   currentUser: AppUser;
+  uiTheme?: UiTheme;
   onSaveUser: (user: AppUser) => void;
   onDeleteUser: (userId: string) => void;
 }
@@ -259,10 +260,12 @@ const renderPermissionBadge = (level: PermissionLevel, note?: string) => {
 export const UserManager: React.FC<UserManagerProps> = ({
   users,
   currentUser,
+  uiTheme = 'classic',
   onSaveUser,
   onDeleteUser,
 }) => {
   const confirm = useConfirm();
+  const isEnterprise = uiTheme === 'enterprise_minimal';
   const [activeSubTab, setActiveSubTab] = useState<UserManagerSubTab>('accounts');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
 
@@ -359,41 +362,59 @@ export const UserManager: React.FC<UserManagerProps> = ({
       </div>
 
       {/* 2 Sub-tabs Switcher */}
-      <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs inline-flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('accounts')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeSubTab === 'accounts'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Danh sách tài khoản</span>
-          <span
-            className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
-              activeSubTab === 'accounts'
-                ? 'bg-white/20 text-white'
-                : 'bg-slate-200 text-slate-700'
+      <div
+        className={
+          isEnterprise
+            ? 'bg-white p-3 rounded-xl border border-[#E2E8F0]'
+            : 'bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs inline-flex flex-wrap gap-1.5'
+        }
+      >
+        <div className={isEnterprise ? 'inline-flex flex-wrap gap-1 bg-[#F1F5F9] p-1 rounded-[10px]' : 'inline-flex flex-wrap gap-1.5'}>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('accounts')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm transition-all cursor-pointer ${
+              isEnterprise
+                ? activeSubTab === 'accounts'
+                  ? 'bg-white text-[#0F172A] font-semibold rounded-[8px] shadow-2xs py-1.5'
+                  : 'text-[#64748B] hover:text-[#0F172A] font-medium rounded-[8px] py-1.5'
+                : activeSubTab === 'accounts'
+                ? 'bg-indigo-600 text-white shadow-sm rounded-xl font-bold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl font-bold'
             }`}
           >
-            {users.length}
-          </span>
-        </button>
+            <Users className="w-4 h-4" />
+            <span>Danh sách tài khoản</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                isEnterprise
+                  ? 'bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]'
+                  : activeSubTab === 'accounts'
+                  ? 'bg-white/20 text-white font-black'
+                  : 'bg-slate-200 text-slate-700 font-black'
+              }`}
+            >
+              {users.length}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('matrix')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            activeSubTab === 'matrix'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Shield className="w-4 h-4" />
-          <span>Ma trận phân quyền (RBAC Matrix)</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('matrix')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm transition-all cursor-pointer ${
+              isEnterprise
+                ? activeSubTab === 'matrix'
+                  ? 'bg-white text-[#0F172A] font-semibold rounded-[8px] shadow-2xs py-1.5'
+                  : 'text-[#64748B] hover:text-[#0F172A] font-medium rounded-[8px] py-1.5'
+                : activeSubTab === 'matrix'
+                ? 'bg-indigo-600 text-white shadow-sm rounded-xl font-bold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl font-bold'
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            <span>Ma trận phân quyền (RBAC Matrix)</span>
+          </button>
+        </div>
       </div>
 
       {/* TAB 1: DANH SÁCH TÀI KHOẢN */}

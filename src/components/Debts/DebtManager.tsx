@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Customer, Supplier, Order, PurchaseBill, DebtPayment } from '../../types';
+import { Customer, Supplier, Order, PurchaseBill, DebtPayment, UiTheme } from '../../types';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import { DebtPaymentModal } from './DebtPaymentModal';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -41,6 +41,7 @@ interface DebtManagerProps {
   orders: Order[];
   purchases: PurchaseBill[];
   debtPayments: DebtPayment[];
+  uiTheme?: UiTheme;
   onSaveDebtPayment: (payment: DebtPayment) => void;
   onDeleteDebtPayment: (paymentId: string) => void;
   onBatchUpdateDebtPayments?: (payments: DebtPayment[]) => void;
@@ -52,11 +53,13 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
   orders,
   purchases,
   debtPayments,
+  uiTheme = 'classic',
   onSaveDebtPayment,
   onDeleteDebtPayment,
   onBatchUpdateDebtPayments,
 }) => {
   const confirm = useConfirm();
+  const isEnterprise = uiTheme === 'enterprise_minimal';
   const [activeTab, setActiveTab] = useState<'customer' | 'supplier'>('customer');
   const [viewMode, setViewMode] = useState<'summary' | 'detail'>('summary');
   const [searchTerm, setSearchTerm] = useState('');
@@ -383,15 +386,6 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
     });
   }, [suppliers, purchases, debtPayments, startDate, endDate]);
 
-  // Overall totals
-  const totalCustomerDebt = useMemo(() => {
-    return customerDebtsSummary.reduce((sum, c) => sum + c.currentDebt, 0);
-  }, [customerDebtsSummary]);
-
-  const totalSupplierDebt = useMemo(() => {
-    return supplierDebtsSummary.reduce((sum, s) => sum + s.currentDebt, 0);
-  }, [supplierDebtsSummary]);
-
   const customerDebtCounts = useMemo(() => {
     const total = customerDebtsSummary.length;
     const hasDebt = customerDebtsSummary.filter((c) => c.currentDebt > 0).length;
@@ -715,29 +709,36 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
         </button>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* Debt Category Tabs (Customer Receivable / Supplier Payable - no monetary totals displayed on tabs) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
         <div
           onClick={() => {
             setActiveTab('customer');
             setSelectedEntityId(null);
           }}
-          className={`p-5 rounded-2xl border-2 transition-all cursor-pointer ${
-            activeTab === 'customer'
-              ? 'bg-blue-50/70 border-blue-500 shadow-md ring-2 ring-blue-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
+          className={`p-4 sm:p-5 transition-all cursor-pointer ${
+            isEnterprise
+              ? activeTab === 'customer'
+                ? 'rounded-xl bg-[#007AFF] text-white border-2 border-[#0066CC] shadow-xs'
+                : 'rounded-xl bg-white border border-[#D1D1D6] hover:border-[#007AFF]/50 hover:bg-[#F5F9FF]'
+              : activeTab === 'customer'
+              ? 'rounded-2xl border-2 bg-blue-50/80 border-blue-500 shadow-md ring-2 ring-blue-500/20'
+              : 'rounded-2xl border-2 bg-white border-slate-200 hover:border-blue-300'
           }`}
         >
-          <div className="flex justify-between items-start">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
-                <Users className="w-4 h-4" />
-                Công nợ Khách hàng (Phải thu)
-              </span>
-              <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-2">
-                {formatCurrency(totalCustomerDebt)}
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <span
+              className={`text-xs sm:text-sm font-bold uppercase tracking-wider flex items-center gap-2 ${
+                isEnterprise
+                  ? activeTab === 'customer'
+                    ? 'text-white'
+                    : 'text-[#1D1D1F]'
+                  : 'text-blue-700'
+              }`}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Công nợ Khách hàng (Phải thu)</span>
+            </span>
             <button
               type="button"
               onClick={(e) => {
@@ -746,10 +747,14 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
                 setSelectedEntityId(null);
                 setDebtFilterMode((prev) => (prev === 'has_debt' && activeTab === 'customer' ? 'all' : 'has_debt'));
               }}
-              className={`text-xs font-bold px-3 py-1.5 rounded-full transition-all cursor-pointer ${
+              className={`text-xs font-semibold px-3 py-1 rounded-full transition-all cursor-pointer shrink-0 ${
                 activeTab === 'customer' && debtFilterMode === 'has_debt'
-                  ? 'bg-rose-600 text-white shadow-xs ring-2 ring-rose-400'
-                  : 'bg-blue-100 hover:bg-blue-200 text-blue-800'
+                  ? 'bg-rose-600 text-white'
+                  : isEnterprise
+                  ? activeTab === 'customer'
+                    ? 'bg-white/20 hover:bg-white/30 text-white border border-white/30'
+                    : 'bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#007AFF] border border-[#BFDBFE]'
+                  : 'bg-blue-100 hover:bg-blue-200 text-blue-800 font-bold py-1.5'
               }`}
               title="Nhấn để lọc nhanh các khách hàng còn dư nợ"
             >
@@ -763,22 +768,29 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
             setActiveTab('supplier');
             setSelectedEntityId(null);
           }}
-          className={`p-5 rounded-2xl border-2 transition-all cursor-pointer ${
-            activeTab === 'supplier'
-              ? 'bg-teal-50/70 border-teal-500 shadow-md ring-2 ring-teal-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
+          className={`p-4 sm:p-5 transition-all cursor-pointer ${
+            isEnterprise
+              ? activeTab === 'supplier'
+                ? 'rounded-xl bg-[#007AFF] text-white border-2 border-[#0066CC] shadow-xs'
+                : 'rounded-xl bg-white border border-[#D1D1D6] hover:border-[#007AFF]/50 hover:bg-[#F5F9FF]'
+              : activeTab === 'supplier'
+              ? 'rounded-2xl border-2 bg-teal-50/80 border-teal-500 shadow-md ring-2 ring-teal-500/20'
+              : 'rounded-2xl border-2 bg-white border-slate-200 hover:border-teal-300'
           }`}
         >
-          <div className="flex justify-between items-start">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-teal-700 flex items-center gap-1.5">
-                <Building2 className="w-4 h-4" />
-                Công nợ Nhà cung cấp (Phải trả)
-              </span>
-              <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-2">
-                {formatCurrency(totalSupplierDebt)}
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <span
+              className={`text-xs sm:text-sm font-bold uppercase tracking-wider flex items-center gap-2 ${
+                isEnterprise
+                  ? activeTab === 'supplier'
+                    ? 'text-white'
+                    : 'text-[#1D1D1F]'
+                  : 'text-teal-700'
+              }`}
+            >
+              <Building2 className="w-4 h-4 shrink-0" />
+              <span>Công nợ Nhà cung cấp (Phải trả)</span>
+            </span>
             <button
               type="button"
               onClick={(e) => {
@@ -787,10 +799,14 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
                 setSelectedEntityId(null);
                 setDebtFilterMode((prev) => (prev === 'has_debt' && activeTab === 'supplier' ? 'all' : 'has_debt'));
               }}
-              className={`text-xs font-bold px-3 py-1.5 rounded-full transition-all cursor-pointer ${
+              className={`text-xs font-semibold px-3 py-1 rounded-full transition-all cursor-pointer shrink-0 ${
                 activeTab === 'supplier' && debtFilterMode === 'has_debt'
-                  ? 'bg-rose-600 text-white shadow-xs ring-2 ring-rose-400'
-                  : 'bg-teal-100 hover:bg-teal-200 text-teal-800'
+                  ? 'bg-rose-600 text-white'
+                  : isEnterprise
+                  ? activeTab === 'supplier'
+                    ? 'bg-white/20 hover:bg-white/30 text-white border border-white/30'
+                    : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#248A3D] border border-[#A7F3D0]'
+                  : 'bg-teal-100 hover:bg-teal-200 text-teal-800 font-bold py-1.5'
               }`}
               title="Nhấn để lọc nhanh các nhà cung cấp còn dư nợ"
             >
@@ -801,21 +817,25 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
       </div>
 
       {/* Redesigned Toolbar: View Switch, Date Presets & Status Filters */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+      <div className={isEnterprise ? 'bg-white p-4 sm:p-5 rounded-xl border border-[#E2E8F0] space-y-3' : 'bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3'}>
         {/* Row 1: View Mode Switch & Export/Import Buttons */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {/* View Mode Buttons */}
-          <div className="grid grid-cols-2 sm:inline-flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto shrink-0">
+          <div className={`grid grid-cols-2 sm:inline-flex p-1 w-full sm:w-auto shrink-0 ${isEnterprise ? 'bg-[#F1F5F9] rounded-[10px]' : 'bg-slate-100 rounded-xl'}`}>
             <button
               type="button"
               onClick={() => {
                 setViewMode('summary');
                 setSelectedEntityId(null);
               }}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer text-center whitespace-nowrap ${
-                viewMode === 'summary'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              className={`px-4 py-1.5 text-xs rounded-lg transition-all cursor-pointer text-center whitespace-nowrap ${
+                isEnterprise
+                  ? viewMode === 'summary'
+                    ? 'bg-white text-[#0F172A] font-semibold shadow-2xs'
+                    : 'text-[#64748B] hover:text-[#0F172A] font-medium'
+                  : viewMode === 'summary'
+                  ? 'bg-slate-900 text-white shadow-xs font-bold py-2'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold py-2'
               }`}
             >
               Tổng hợp Công nợ
@@ -823,10 +843,14 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('detail')}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer text-center whitespace-nowrap ${
-                viewMode === 'detail'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              className={`px-4 py-1.5 text-xs rounded-lg transition-all cursor-pointer text-center whitespace-nowrap ${
+                isEnterprise
+                  ? viewMode === 'detail'
+                    ? 'bg-white text-[#0F172A] font-semibold shadow-2xs'
+                    : 'text-[#64748B] hover:text-[#0F172A] font-medium'
+                  : viewMode === 'detail'
+                  ? 'bg-slate-900 text-white shadow-xs font-bold py-2'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold py-2'
               }`}
             >
               Chi tiết Lịch sử
@@ -882,14 +906,68 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Redesigned Date Filter Strip with Presets & Range Inputs */}
-        <div className="p-3 bg-gradient-to-r from-slate-50 via-blue-50/30 to-indigo-50/20 rounded-xl border border-slate-200/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          {/* Quick Presets */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mr-1 shrink-0">
-              <Calendar className="w-4 h-4 text-blue-600" />
-              <span>Thời gian công nợ:</span>
+        {/* Row 2: Redesigned Date Filter Strip — Từ ngày - Đến ngày BEFORE Thời gian Presets */}
+        <div className="p-3 bg-gradient-to-r from-slate-50 via-blue-50/30 to-indigo-50/20 rounded-xl border border-slate-200/80 space-y-2.5">
+          {/* Exact Date Range Inputs (Từ ngày - Đến ngày) */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+              <Calendar className={`w-4 h-4 shrink-0 ${isEnterprise ? 'text-[#007AFF]' : 'text-blue-600'}`} />
+              <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                Từ ngày:
+              </label>
+              <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0 flex-1 sm:flex-initial">
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setActiveDatePreset('custom');
+                  }}
+                  className="w-full min-w-0 text-xs font-semibold text-slate-800 bg-transparent focus:outline-hidden cursor-pointer"
+                  title="Chọn ngày bắt đầu"
+                />
+              </div>
             </div>
+
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+              <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                Đến ngày:
+              </label>
+              <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0 flex-1 sm:flex-initial">
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setActiveDatePreset('custom');
+                  }}
+                  className="w-full min-w-0 text-xs font-semibold text-slate-800 bg-transparent focus:outline-hidden cursor-pointer"
+                  title="Chọn ngày kết thúc"
+                />
+              </div>
+            </div>
+
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                  setActiveDatePreset('all');
+                }}
+                className="text-xs text-rose-600 hover:underline font-semibold cursor-pointer whitespace-nowrap px-1"
+                title="Xóa lọc ngày"
+              >
+                Xóa lọc
+              </button>
+            )}
+          </div>
+
+          {/* Quick Presets (Thời gian công nợ) */}
+          <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-200/70">
+            <span className="text-xs font-bold text-slate-700 mr-1 shrink-0">
+              Thời gian công nợ:
+            </span>
             {[
               { id: 'all', label: 'Tất cả' },
               { id: 'today', label: 'Hôm nay' },
@@ -908,7 +986,9 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
                   onClick={() => handleApplyDatePreset(p.id)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-blue-600 text-white shadow-xs font-bold ring-2 ring-blue-500/20'
+                      ? isEnterprise
+                        ? 'bg-[#007AFF] text-white shadow-2xs font-semibold'
+                        : 'bg-blue-600 text-white shadow-xs font-bold ring-2 ring-blue-500/20'
                       : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/80'
                   }`}
                 >
@@ -916,84 +996,6 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
                 </button>
               );
             })}
-          </div>
-
-          {/* Exact Date Range Inputs */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between xl:justify-end gap-2 w-full xl:w-auto min-w-0">
-            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 w-full sm:w-auto min-w-0">
-              <div className="min-w-0 space-y-1">
-                <label className="block text-[11px] font-bold text-slate-600">
-                  Từ ngày:
-                </label>
-                <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0">
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => {
-                      setStartDate(e.target.value);
-                      setActiveDatePreset('custom');
-                    }}
-                    className="w-full min-w-0 text-xs font-semibold text-slate-800 bg-transparent focus:outline-hidden cursor-pointer"
-                    title="Chọn ngày bắt đầu"
-                  />
-                </div>
-              </div>
-
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[11px] font-bold text-slate-600">
-                    Đến ngày:
-                  </label>
-                  {(startDate || endDate) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStartDate('');
-                        setEndDate('');
-                        setActiveDatePreset('all');
-                      }}
-                      className="text-[10px] text-rose-600 hover:underline font-semibold cursor-pointer"
-                      title="Xóa lọc ngày"
-                    >
-                      Xóa lọc
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-2xs min-w-0">
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => {
-                      setEndDate(e.target.value);
-                      setActiveDatePreset('custom');
-                    }}
-                    className="w-full min-w-0 text-xs font-semibold text-slate-800 bg-transparent focus:outline-hidden cursor-pointer"
-                    title="Chọn ngày kết thúc"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-              {(startDate || endDate) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStartDate('');
-                    setEndDate('');
-                    setActiveDatePreset('all');
-                  }}
-                  className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer sm:hidden"
-                >
-                  Xóa lọc ngày
-                </button>
-              )}
-              <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-200 text-slate-700 shadow-2xs shrink-0 ml-auto sm:ml-0">
-                <span className="text-slate-400 font-normal">Đang xem:</span>
-                <span className="text-blue-700 font-bold font-mono">{filteredSummaryList.length}</span>
-                <span className="text-slate-500 font-normal">đối tượng</span>
-              </div>
-            </div>
           </div>
         </div>
 
