@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AppUser, AppSettings, UiTheme } from '../../types';
+import { AppUser, AppSettings, InitialSheetLoadStatus, UiTheme } from '../../types';
 import {
   ShoppingCart,
   Package,
@@ -28,8 +28,8 @@ export type MainTab =
   | 'settings';
 
 export const TAB_LABELS: Record<MainTab, string> = {
-  sales: 'Bán hàng & Đơn hàng',
-  inventory: 'Kho hàng & Nhập kho',
+  sales: 'Bán hàng (Đầu ra)',
+  inventory: 'Nhập hàng (Đầu vào)',
   products: 'Danh mục sản phẩm',
   debts: 'Công nợ',
   reports: 'Báo cáo & Phân tích',
@@ -55,6 +55,8 @@ interface SidebarProps {
   spreadsheetId?: string;
   isDemo?: boolean;
   currentDeviceName?: string;
+  isPushBlocked?: boolean;
+  initialSheetLoadStatus?: InitialSheetLoadStatus;
   onManualReset?: () => void;
   onManualPush?: () => void;
   onManualPull?: () => void;
@@ -79,6 +81,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   spreadsheetId,
   isDemo = false,
   currentDeviceName = 'Thiết bị này',
+  isPushBlocked = false,
+  initialSheetLoadStatus = 'idle',
   onManualReset = () => {},
   onManualPush = () => {},
   onManualPull = () => {},
@@ -91,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = [
     {
       id: 'sales' as MainTab,
-      label: 'Bán hàng',
+      label: 'Bán hàng (Đầu ra)',
       sublabel: 'Tạo đơn & Quản lý đơn hàng',
       icon: ShoppingCart,
       badge: ordersCount > 0 ? ordersCount : undefined,
@@ -99,8 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'inventory' as MainTab,
-      label: 'Kho hàng',
-      sublabel: 'Nhập hàng & Nhà cung cấp',
+      label: 'Nhập hàng (Đầu vào)',
+      sublabel: 'Phiếu nhập & Nhà cung cấp',
       icon: Package,
       badge: purchasesCount > 0 ? purchasesCount : undefined,
       allowed: currentUser.role !== 'salesperson',
@@ -311,6 +315,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     isDemo={isDemo}
                     currentDeviceName={currentDeviceName}
                     uiTheme={uiTheme}
+                    isPushBlocked={isPushBlocked}
+                    initialSheetLoadStatus={initialSheetLoadStatus}
                     onManualReset={onManualReset}
                     onManualPush={onManualPush}
                     onManualPull={onManualPull}
@@ -481,6 +487,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     isDemo={isDemo}
                     currentDeviceName={currentDeviceName}
                     uiTheme={uiTheme}
+                    isPushBlocked={isPushBlocked}
+                    initialSheetLoadStatus={initialSheetLoadStatus}
                     onManualReset={onManualReset}
                     onManualPush={onManualPush}
                     onManualPull={onManualPull}
@@ -661,6 +669,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     isDemo={isDemo}
                     currentDeviceName={currentDeviceName}
                     uiTheme={uiTheme}
+                    isPushBlocked={isPushBlocked}
+                    initialSheetLoadStatus={initialSheetLoadStatus}
                     onManualReset={onManualReset}
                     onManualPush={onManualPush}
                     onManualPull={onManualPull}

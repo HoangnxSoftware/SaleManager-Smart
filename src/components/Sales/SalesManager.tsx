@@ -265,11 +265,35 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
 
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerFilterDuplicateTax, setCustomerFilterDuplicateTax] = useState(false);
+  const [filterDuplicateOrderCode, setFilterDuplicateOrderCode] = useState(false);
   const [customerSortField, setCustomerSortField] = useState<'default' | 'code' | 'taxCode' | 'type'>('default');
   const [customerSortDirection, setCustomerSortDirection] = useState<'asc' | 'desc'>('asc');
 
   // Filtered orders (strictly deduplicated so 1 rootCode/orderCode appears only once)
   const uniqueOrders = useMemo(() => deduplicateOrders(orders), [orders]);
+
+  // Duplicate Mã đơn check across distinct orders
+  const duplicateOrderCodes = useMemo(() => {
+    const counts = new Map<string, number>();
+    uniqueOrders.forEach((o) => {
+      const code = String(o.orderCode || '').trim().toUpperCase();
+      if (code) {
+        counts.set(code, (counts.get(code) || 0) + 1);
+      }
+    });
+    const dupes = new Set<string>();
+    counts.forEach((count, code) => {
+      if (count > 1) dupes.add(code);
+    });
+    return dupes;
+  }, [uniqueOrders]);
+
+  const duplicateOrderCount = useMemo(() => {
+    return uniqueOrders.filter((o) => {
+      const code = String(o.orderCode || '').trim().toUpperCase();
+      return code && duplicateOrderCodes.has(code);
+    }).length;
+  }, [uniqueOrders, duplicateOrderCodes]);
 
   const filteredOrders = useMemo(() => {
     const q = searchTerm.toLowerCase();
@@ -311,7 +335,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
         creatorInfo.name === salespersonFilter ||
         o.createdByName === salespersonFilter;
 
-      return matchSearch && matchStatus && matchDate && matchSalesperson;
+      const matchDuplicateOrder =
+        !filterDuplicateOrderCode ||
+        duplicateOrderCodes.has(String(o.orderCode || '').trim().toUpperCase());
+
+      return matchSearch && matchStatus && matchDate && matchSalesperson && matchDuplicateOrder;
     }).sort((a, b) => {
       const dir = orderSortDirection === 'asc' ? 1 : -1;
       const codeA = String(a.orderCode || '');
@@ -329,7 +357,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       if (codeCmp !== 0) return codeCmp * dir;
       return String(a.createdAt || '').localeCompare(String(b.createdAt || '')) * dir;
     });
-  }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, customers, products, users, orderSortField, orderSortDirection]);
+  }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, filterDuplicateOrderCode, duplicateOrderCodes, customers, products, users, orderSortField, orderSortDirection]);
 
   // Duplicate tax codes check for customers (REQUIREMENT: nếu trong danh mục có trùng mã số thuế thì bôi đỏ)
   const duplicateTaxCodes = useMemo(() => {
@@ -1213,7 +1241,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h1 className="text-lg sm:text-xl font-bold text-[#0F172A] tracking-tight">
-                  Quản lý Bán hàng & Đơn hàng
+                  Quản lý Bán hàng (Đầu ra)
                 </h1>
                 <p className="text-xs sm:text-sm text-[#64748B] mt-0.5">
                   Tạo đơn, theo dõi giao hàng, quản lý công nợ khách hàng và tính toán giá bán thông minh
@@ -1626,7 +1654,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               <div className="flex items-center gap-2">
                 <ShoppingCart className="w-6 h-6 text-blue-600" />
                 <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                  Quản lý Bán hàng & Đơn hàng
+                  Quản lý Bán hàng (Đầu ra)
                 </h1>
               </div>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
@@ -2110,6 +2138,25 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
           </div>
           )}
 
+          {/* DUPLICATE ORDER CODE ALERT BANNER */}
+          {duplicateOrderCodes.size > 0 && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-start sm:items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong>Cảnh báo trùng Mã đơn:</strong> Phát hiện <strong>{duplicateOrderCodes.size}</strong> mã đơn bị trùng giữa <strong>{duplicateOrderCount}</strong> đơn hàng ({Array.from(duplicateOrderCodes).slice(0, 6).join(', ')}{duplicateOrderCodes.size > 6 ? '...' : ''}).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilterDuplicateOrderCode((prev) => !prev)}
+                className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                {filterDuplicateOrderCode ? 'Xem toàn bộ đơn hàng' : 'Lọc chỉ xem đơn trùng mã'}
+              </button>
+            </div>
+          )}
+
           {/* CARD 3: Orders Table */}
           <div
             className={
@@ -2268,6 +2315,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       const hasUncatalogedProds = uncatalogedItemCodes.length > 0;
                       const isOrderRedFlagged = isCustomerUncataloged || hasUncatalogedProds;
                       const isCancelled = order.deliveryStatus === 'cancelled';
+                      const normalizedOrdCode = String(order.orderCode || '').trim().toUpperCase();
+                      const isDuplicateOrderCode = Boolean(normalizedOrdCode && duplicateOrderCodes.has(normalizedOrdCode));
 
                       return (
                         <tr
@@ -2275,6 +2324,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                           className={`transition-colors ${
                             isCancelled
                               ? 'bg-slate-50/80 opacity-75 hover:bg-slate-100/80 border-l-4 border-l-rose-400'
+                              : isDuplicateOrderCode
+                              ? 'bg-rose-50/60 hover:bg-rose-100/60 border-l-4 border-l-rose-600'
                               : isOrderRedFlagged
                               ? 'bg-rose-50/50 hover:bg-rose-50/80 border-l-4 border-l-rose-500'
                               : isSelected
@@ -2307,7 +2358,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   setIsDetailModalOpen(true);
                                 }}
                                 className={`inline-flex items-center gap-1 hover:underline cursor-pointer group text-left ${
-                                  isEnterprise ? 'hover:text-[#059669]' : 'hover:text-blue-900'
+                                  isDuplicateOrderCode
+                                    ? 'text-rose-700 font-bold'
+                                    : isEnterprise
+                                    ? 'hover:text-[#059669]'
+                                    : 'hover:text-blue-900'
                                 } ${isCancelled ? 'line-through text-slate-500' : ''}`}
                                 title="Bấm để xem chi tiết đơn hàng"
                               >
@@ -2316,6 +2371,15 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   <Eye className="w-3.5 h-3.5 text-blue-400 group-hover:text-blue-700 opacity-60 group-hover:opacity-100 transition-opacity" />
                                 )}
                               </button>
+                              {isDuplicateOrderCode && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-rose-600 text-white shadow-2xs"
+                                  title={`Cảnh báo: Mã đơn "${order.orderCode}" đang bị trùng lặp với đơn hàng khác`}
+                                >
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  Trùng mã đơn
+                                </span>
+                              )}
                               {isCancelled && (
                                 <span
                                   className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-[#FFF1F2] text-[#BE123C] border border-[#FECDD3]"

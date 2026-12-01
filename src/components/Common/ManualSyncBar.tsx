@@ -7,9 +7,10 @@ import {
   Smartphone,
   Clock,
   Settings,
+  Lock,
 } from 'lucide-react';
 import { formatDate } from '../../utils/formatters';
-import { UiTheme } from '../../types';
+import { InitialSheetLoadStatus, UiTheme } from '../../types';
 
 interface ManualSyncBarProps {
   isSyncing: boolean;
@@ -26,6 +27,8 @@ interface ManualSyncBarProps {
   variant?: 'bar' | 'sidebar';
   tone?: 'dark' | 'light';
   collapsed?: boolean;
+  isPushBlocked?: boolean;
+  initialSheetLoadStatus?: InitialSheetLoadStatus;
   onManualReset: () => void;
   onManualPush: () => void;
   onManualPull: () => void;
@@ -46,6 +49,8 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
   variant = 'bar',
   tone = 'light',
   collapsed = false,
+  isPushBlocked = false,
+  initialSheetLoadStatus = 'idle',
   onManualReset,
   onManualPush,
   onManualPull,
@@ -70,6 +75,11 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
   }, [lastSyncedAt]);
 
   const isBusy = isSyncing || isAutoSyncing;
+  const pushDisabled = isBusy || isPushBlocked;
+  const pushBlockedHint =
+    initialSheetLoadStatus === 'loading'
+      ? 'Đang nạp dữ liệu từ Google Sheets — tạm khóa đẩy dữ liệu lên cho đến khi nạp xong'
+      : 'Chưa nạp xong dữ liệu từ Google Sheets — hãy bấm "Nhận từ Sheets" trước khi đẩy dữ liệu lên';
 
   if (variant === 'sidebar') {
     const isDark = tone === 'dark';
@@ -103,13 +113,13 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
           <button
             type="button"
             onClick={onManualPush}
-            disabled={isBusy}
-            title="Đẩy lên Sheets"
-            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 ${
+            disabled={pushDisabled}
+            title={isPushBlocked ? pushBlockedHint : 'Đẩy lên Sheets'}
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
               isMacBook ? 'bg-[#007AFF] hover:bg-[#0066CC]' : 'bg-[#0078D7] hover:bg-[#005A9E]'
             }`}
           >
-            <UploadCloud className="w-3.5 h-3.5" />
+            {isPushBlocked ? <Lock className="w-3.5 h-3.5" /> : <UploadCloud className="w-3.5 h-3.5" />}
           </button>
 
           <button
@@ -127,13 +137,17 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
           <button
             type="button"
             onClick={onManualSync2Way}
-            disabled={isBusy}
-            title="Đồng bộ 2 chiều"
-            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 ${
+            disabled={pushDisabled}
+            title={isPushBlocked ? pushBlockedHint : 'Đồng bộ 2 chiều'}
+            className={`w-9 h-8 ${btnRadius} flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
               isMacBook ? 'bg-[#5856D6] hover:bg-[#4745C4]' : 'bg-[#6D28D9] hover:bg-[#5B21B6]'
             }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+            {isPushBlocked ? (
+              <Lock className="w-3.5 h-3.5" />
+            ) : (
+              <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+            )}
           </button>
 
           <button
@@ -188,9 +202,13 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
         <button
           type="button"
           onClick={onManualPush}
-          disabled={isBusy}
-          title="Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets"
-          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+          disabled={pushDisabled}
+          title={
+            isPushBlocked
+              ? pushBlockedHint
+              : 'Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets'
+          }
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
             isWinForms
               ? 'bg-[#0078D7] hover:bg-[#005A9E] border border-[#005A9E]'
               : isMacBook
@@ -200,8 +218,14 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
               : 'bg-blue-600 hover:bg-blue-700 shadow-2xs'
           }`}
         >
-          <UploadCloud className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Đẩy lên Sheets</span>
+          {isPushBlocked ? (
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+          )}
+          <span className="truncate">
+            {isPushBlocked ? 'Đẩy lên Sheets (Đang khóa)' : 'Đẩy lên Sheets'}
+          </span>
         </button>
 
         <button
@@ -226,9 +250,13 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
         <button
           type="button"
           onClick={onManualSync2Way}
-          disabled={isBusy}
-          title="Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều"
-          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+          disabled={pushDisabled}
+          title={
+            isPushBlocked
+              ? pushBlockedHint
+              : 'Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều'
+          }
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 ${btnRadius} text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
             isWinForms
               ? 'bg-[#5C2D91] hover:bg-[#4B2378] border border-[#4B2378]'
               : isMacBook
@@ -238,8 +266,14 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
               : 'bg-purple-600 hover:bg-purple-700 shadow-2xs'
           }`}
         >
-          <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
-          <span className="truncate">Đồng bộ 2 chiều</span>
+          {isPushBlocked ? (
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
+          )}
+          <span className="truncate">
+            {isPushBlocked ? 'Đồng bộ 2 chiều (Đang khóa)' : 'Đồng bộ 2 chiều'}
+          </span>
         </button>
 
         <button
@@ -334,12 +368,20 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
             <button
               type="button"
               onClick={onManualPush}
-              disabled={isBusy}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066CC] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
-              title="Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets"
+              disabled={pushDisabled}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066CC] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title={
+                isPushBlocked
+                  ? pushBlockedHint
+                  : 'Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets'
+              }
             >
-              <UploadCloud className="w-3.5 h-3.5 text-white shrink-0" />
-              <span>Đẩy lên Sheets</span>
+              {isPushBlocked ? (
+                <Lock className="w-3.5 h-3.5 text-white shrink-0" />
+              ) : (
+                <UploadCloud className="w-3.5 h-3.5 text-white shrink-0" />
+              )}
+              <span>{isPushBlocked ? 'Đẩy lên Sheets (Đang khóa)' : 'Đẩy lên Sheets'}</span>
             </button>
 
             <button
@@ -356,12 +398,20 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
             <button
               type="button"
               onClick={onManualSync2Way}
-              disabled={isBusy}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5856D6] hover:bg-[#4745C4] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
-              title="Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều"
+              disabled={pushDisabled}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5856D6] hover:bg-[#4745C4] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title={
+                isPushBlocked
+                  ? pushBlockedHint
+                  : 'Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều'
+              }
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-white shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
-              <span>Đồng bộ 2 chiều</span>
+              {isPushBlocked ? (
+                <Lock className="w-3.5 h-3.5 text-white shrink-0" />
+              ) : (
+                <RefreshCw className={`w-3.5 h-3.5 text-white shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
+              )}
+              <span>{isPushBlocked ? 'Đồng bộ 2 chiều (Đang khóa)' : 'Đồng bộ 2 chiều'}</span>
             </button>
 
             <button
@@ -448,12 +498,20 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
         <button
           type="button"
           onClick={onManualPush}
-          disabled={isBusy}
-          className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-98 text-white font-bold text-xs transition-all cursor-pointer shadow-sm shadow-blue-500/20 disabled:opacity-50"
-          title="Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets để các máy khác cùng thấy"
+          disabled={pushDisabled}
+          className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-98 text-white font-bold text-xs transition-all cursor-pointer shadow-sm shadow-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+          title={
+            isPushBlocked
+              ? pushBlockedHint
+              : 'Đẩy ngay các đơn hàng và dữ liệu vừa tạo trên máy này lên Google Sheets để các máy khác cùng thấy'
+          }
         >
-          <UploadCloud className="w-4 h-4 text-white shrink-0" />
-          <span className="truncate">Đẩy lên Sheets</span>
+          {isPushBlocked ? (
+            <Lock className="w-4 h-4 text-white shrink-0" />
+          ) : (
+            <UploadCloud className="w-4 h-4 text-white shrink-0" />
+          )}
+          <span className="truncate">{isPushBlocked ? 'Đẩy lên Sheets (Khóa)' : 'Đẩy lên Sheets'}</span>
         </button>
 
         {/* 3. Nút Nhận dữ liệu từ Google Sheets (Pull) */}
@@ -472,12 +530,20 @@ export const ManualSyncBar: React.FC<ManualSyncBarProps> = ({
         <button
           type="button"
           onClick={onManualSync2Way}
-          disabled={isBusy}
-          className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-700 hover:from-purple-700 hover:to-indigo-800 active:scale-98 text-white font-bold text-xs transition-all cursor-pointer shadow-sm shadow-purple-500/20 disabled:opacity-50"
-          title="Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều"
+          disabled={pushDisabled}
+          className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-700 hover:from-purple-700 hover:to-indigo-800 active:scale-98 text-white font-bold text-xs transition-all cursor-pointer shadow-sm shadow-purple-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+          title={
+            isPushBlocked
+              ? pushBlockedHint
+              : 'Nhận dữ liệu mới nhất từ Sheets rồi gộp và đẩy dữ liệu hoàn chỉnh 2 chiều'
+          }
         >
-          <RefreshCw className={`w-4 h-4 text-white shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
-          <span className="truncate">Đồng bộ 2 chiều</span>
+          {isPushBlocked ? (
+            <Lock className="w-4 h-4 text-white shrink-0" />
+          ) : (
+            <RefreshCw className={`w-4 h-4 text-white shrink-0 ${isBusy ? 'animate-spin' : ''}`} />
+          )}
+          <span className="truncate">{isPushBlocked ? 'Đồng bộ 2 chiều (Khóa)' : 'Đồng bộ 2 chiều'}</span>
         </button>
 
         {/* 5. Nút Cấu hình Google Sheets (Desktop & Mobile) */}

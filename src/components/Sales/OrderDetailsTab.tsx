@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Order, OrderItem, AppUser, UiTheme } from '../../types';
 import { formatCurrency, formatNumber, formatDate, formatPaymentMethod } from '../../utils/formatters';
 import { exportOrderDetailsToExcel } from '../../services/excelService';
+import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import {
   Search,
   FileSpreadsheet,
@@ -15,8 +16,41 @@ import {
   Lock,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  AlertTriangle
 } from 'lucide-react';
+
+const ORDER_DETAIL_COLUMNS: ColumnOption[] = [
+  { key: 'stt', label: 'STT', required: true },
+  { key: 'orderCode', label: 'Mã đơn', required: true },
+  { key: 'orderDate', label: 'Ngày tháng' },
+  { key: 'customerCode', label: 'Mã khách hàng' },
+  { key: 'customerName', label: 'Tên khách hàng' },
+  { key: 'customerTaxCode', label: 'MST' },
+  { key: 'customerIdCard', label: 'CCCD' },
+  { key: 'customerAddress', label: 'Địa chỉ' },
+  { key: 'productCode', label: 'Mã HH' },
+  { key: 'productName', label: 'Tên HH' },
+  { key: 'saleUnit', label: 'ĐVT_Bán' },
+  { key: 'quantity', label: 'Số lượng' },
+  { key: 'preTaxPrice', label: 'Đơn giá bán trước thuế' },
+  { key: 'itemSubtotal', label: 'Thành tiền từng mặt hàng' },
+  { key: 'itemDiscount', label: 'Chiết khấu từng mặt hàng' },
+  { key: 'itemVatRate', label: 'Thuế suất GTGT' },
+  { key: 'itemVatAmount', label: 'Thuế GTGT từng mặt hàng' },
+  { key: 'itemTotalAmount', label: 'Tổng TT từng mặt hàng' },
+  { key: 'orderTotalPreTax', label: 'Tổng thành tiền' },
+  { key: 'orderDiscount', label: 'Chiết khấu giảm giá tổng đơn' },
+  { key: 'orderTotalVat', label: 'Tổng thuế GTGT' },
+  { key: 'orderTotalPayment', label: 'Tổng tiền thanh toán' },
+  { key: 'postTaxPrice', label: 'Đơn giá bán sau thuế' },
+  { key: 'paymentMethod', label: 'Phương thức thanh toán' },
+  { key: 'subtotalByVat', label: 'Tổng thành tiền theo từng thuế suất' },
+  { key: 'vatByVat', label: 'Tổng thuế theo từng thuế suất' },
+  { key: 'actions', label: 'Thao tác' },
+];
+
+const ORDER_DETAIL_STORAGE_KEY = 'sm_cols_order_details_v1';
 
 interface OrderDetailsTabProps {
   orders: Order[];
@@ -56,6 +90,71 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
   const [activeDatePreset, setActiveDatePreset] = useState<string>('all');
   const [sortField, setSortField] = useState<'orderDate' | 'orderCode'>('orderDate');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [filterDuplicateCode, setFilterDuplicateCode] = useState(false);
+
+  const [visibleColumns, setVisibleColumns] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(ORDER_DETAIL_STORAGE_KEY);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr) && arr.length > 0) return new Set(arr);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return new Set(ORDER_DETAIL_COLUMNS.map((c) => c.key));
+  });
+
+  const persistVisibleColumns = (next: Set<string>) => {
+    setVisibleColumns(next);
+    try {
+      localStorage.setItem(ORDER_DETAIL_STORAGE_KEY, JSON.stringify(Array.from(next)));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleToggleColumn = (key: string) => {
+    const next = new Set(visibleColumns);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    persistVisibleColumns(next);
+  };
+
+  const handleShowAllColumns = () => {
+    persistVisibleColumns(new Set(ORDER_DETAIL_COLUMNS.map((c) => c.key)));
+  };
+
+  const isColVisible = (key: string) => {
+    const col = ORDER_DETAIL_COLUMNS.find((c) => c.key === key);
+    if (col?.required) return true;
+    return visibleColumns.has(key);
+  };
+
+  const visibleColCount = ORDER_DETAIL_COLUMNS.filter((c) => isColVisible(c.key)).length;
+
+  // Duplicate Mã đơn check across distinct orders
+  const duplicateOrderCodes = useMemo(() => {
+    const codeOrderIds = new Map<string, Set<string>>();
+    orders.forEach((o) => {
+      const code = String(o.orderCode || '').trim().toUpperCase();
+      if (!code) return;
+      if (!codeOrderIds.has(code)) codeOrderIds.set(code, new Set());
+      codeOrderIds.get(code)!.add(o.id);
+    });
+    const dupes = new Set<string>();
+    codeOrderIds.forEach((idSet, code) => {
+      if (idSet.size > 1) dupes.add(code);
+    });
+    return dupes;
+  }, [orders]);
+
+  const duplicateOrderCount = useMemo(() => {
+    return orders.filter((o) => {
+      const code = String(o.orderCode || '').trim().toUpperCase();
+      return code && duplicateOrderCodes.has(code);
+    }).length;
+  }, [orders, duplicateOrderCodes]);
 
   const handleSort = (field: 'orderDate' | 'orderCode') => {
     if (sortField === field) {
@@ -174,11 +273,15 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
       });
     });
 
+    const afterDupFilter = filterDuplicateCode
+      ? rows.filter((r) => duplicateOrderCodes.has(String(r.order.orderCode || '').trim().toUpperCase()))
+      : rows;
+
     // Apply search query
-    if (!searchTerm.trim()) return rows;
+    if (!searchTerm.trim()) return afterDupFilter;
     const q = searchTerm.toLowerCase();
 
-    return rows.filter((r) => {
+    return afterDupFilter.filter((r) => {
       const o = r.order;
       const it = r.item;
       const paymentLabel = formatPaymentMethod(o.paymentMethod).toLowerCase();
@@ -194,7 +297,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         it.productName.toLowerCase().includes(q)
       );
     });
-  }, [orders, startDate, endDate, searchTerm, sortField, sortDirection]);
+  }, [orders, startDate, endDate, searchTerm, sortField, sortDirection, filterDuplicateCode, duplicateOrderCodes]);
 
   // Unique filtered orders in current date range (preserving current sort order)
   const filteredOrdersList = useMemo(() => {
@@ -405,6 +508,16 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
               </button>
             </div>
 
+            <ColumnVisibilityMenu
+              columns={ORDER_DETAIL_COLUMNS}
+              visibleKeys={visibleColumns}
+              onToggleColumn={handleToggleColumn}
+              onShowAll={handleShowAllColumns}
+              onResetDefault={handleShowAllColumns}
+              isEnterprise={isEnterprise}
+              align="right"
+            />
+
             <button
               type="button"
               onClick={() => {
@@ -576,7 +689,26 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         </span>
       </div>
 
-      {/* Main Table: 27 Columns */}
+      {/* Duplicate Order Code Alert Banner */}
+      {duplicateOrderCodes.size > 0 && (
+        <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>Cảnh báo trùng Mã đơn:</strong> Phát hiện <strong>{duplicateOrderCodes.size}</strong> mã đơn bị trùng giữa <strong>{duplicateOrderCount}</strong> đơn hàng ({Array.from(duplicateOrderCodes).slice(0, 6).join(', ')}{duplicateOrderCodes.size > 6 ? '...' : ''}).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterDuplicateCode((prev) => !prev)}
+            className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            {filterDuplicateCode ? 'Xem toàn bộ chi tiết' : 'Lọc chỉ xem đơn trùng mã'}
+          </button>
+        </div>
+      )}
+
+      {/* Main Table */}
       <div
         className={
           isEnterprise
@@ -585,21 +717,13 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         }
       >
         <div className="overflow-x-auto overflow-y-auto max-h-[72vh] table-scrollbar">
-          <table className="w-full text-xs text-left border-collapse min-w-[2250px]">
-            <thead
-              className={
-                isEnterprise
-                  ? 'sticky top-0 z-20 bg-[#F8FAFC] text-[#475569] font-semibold text-xs border-b border-[#E2E8F0]'
-                  : 'sticky top-0 z-20 bg-slate-100 text-slate-700 font-bold uppercase text-[11px] shadow-2xs'
-              }
-            >
-              <tr className="border-b border-slate-200">
-                <th className={`p-3 w-12 text-left sticky left-0 z-30 ${isEnterprise ? 'bg-[#F8FAFC]' : 'bg-slate-100'}`}>STT</th>
+          <table className="w-full text-xs text-left border-collapse">
+            <thead className="sticky top-0 z-20 bg-slate-100 text-slate-800 font-bold text-xs border-b-2 border-slate-300 shadow-2xs">
+              <tr>
+                <th className="p-3 w-12 text-center sticky left-0 z-30 bg-slate-100">STT</th>
                 <th
                   onClick={() => handleSort('orderCode')}
-                  className={`p-3 w-32 text-left sticky left-12 z-30 cursor-pointer select-none transition-colors group ${
-                    isEnterprise ? 'bg-[#F8FAFC] hover:bg-[#F1F5F9]' : 'bg-slate-100 hover:bg-slate-200'
-                  }`}
+                  className="p-3 min-w-[140px] text-left sticky left-12 z-30 bg-slate-100 hover:bg-slate-200 cursor-pointer select-none transition-colors group"
                   title="Bấm để sắp xếp theo Mã đơn"
                 >
                   <div className="inline-flex items-center gap-1">
@@ -615,62 +739,80 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                     )}
                   </div>
                 </th>
-                <th
-                  onClick={() => handleSort('orderDate')}
-                  className="p-3 w-28 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group"
-                  title="Bấm để sắp xếp theo Ngày tháng"
-                >
-                  <div className="inline-flex items-center gap-1">
-                    <span>Ngày tháng</span>
-                    {sortField === 'orderDate' ? (
-                      sortDirection === 'asc' ? (
-                        <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                {isColVisible('orderDate') && (
+                  <th
+                    onClick={() => handleSort('orderDate')}
+                    className="p-3 min-w-[110px] text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group"
+                    title="Bấm để sắp xếp theo Ngày tháng"
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      <span>Ngày tháng</span>
+                      {sortField === 'orderDate' ? (
+                        sortDirection === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                        ) : (
+                          <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                        )
                       ) : (
-                        <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
-                      )
-                    ) : (
-                      <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
-                    )}
-                  </div>
-                </th>
-                <th className="p-3 w-28 text-left">Mã khách hàng</th>
-                <th className="p-3 min-w-[200px] text-left">Tên khách hàng</th>
-                <th className="p-3 w-28 text-left">MST</th>
-                <th className="p-3 w-28 text-left">CCCD</th>
-                <th className="p-3 min-w-[220px] text-left">Địa chỉ</th>
-                <th className="p-3 w-28 text-left">Mã HH</th>
-                <th className="p-3 min-w-[220px] text-left">Tên HH</th>
-                <th className="p-3 w-20 text-left">ĐVT_Bán</th>
-                <th className="p-3 w-24 text-left">Số lượng</th>
-                <th className="p-3 w-36 text-left">Đơn giá bán trước thuế</th>
-                <th className="p-3 w-32 text-left">Thành tiền từng mặt hàng</th>
-                <th className="p-3 w-32 text-left">Chiết khấu từng mặt hàng</th>
-                <th className="p-3 w-24 text-left">Thuế suất GTGT</th>
-                <th className="p-3 w-28 text-left">Thuế GTGT từng mặt hàng</th>
-                <th className="p-3 w-32 text-left">Tổng TT từng mặt hàng</th>
-                <th className="p-3 w-36 text-left font-bold text-slate-800 bg-slate-200/50">
-                  Tổng thành tiền
-                </th>
-                <th className="p-3 w-32 text-left">Chiết khấu giảm giá tổng đơn</th>
-                <th className="p-3 w-32 text-left">Tổng thuế GTGT</th>
-                <th className="p-3 w-36 text-left font-black text-blue-900">Tổng tiền thanh toán</th>
-                <th className="p-3 w-40 text-left bg-amber-50/70 border-x border-amber-200 text-amber-900">
-                  Đơn giá bán sau thuế
-                </th>
-                <th className="p-3 w-36 text-center">Phương thức thanh toán</th>
-                <th className="p-3 min-w-[190px] text-left font-bold text-blue-900 bg-blue-100/50">
-                  Tổng thành tiền theo từng thuế suất
-                </th>
-                <th className="p-3 min-w-[180px] text-left font-bold text-amber-900 bg-amber-100/40">
-                  Tổng thuế theo từng thuế suất
-                </th>
-                <th className="p-3 w-20 text-left">Thao tác</th>
+                        <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
+                      )}
+                    </div>
+                  </th>
+                )}
+                {isColVisible('customerCode') && <th className="p-3 min-w-[110px] text-left">Mã khách hàng</th>}
+                {isColVisible('customerName') && <th className="p-3 min-w-[200px] text-left">Tên khách hàng</th>}
+                {isColVisible('customerTaxCode') && <th className="p-3 min-w-[110px] text-left">MST</th>}
+                {isColVisible('customerIdCard') && <th className="p-3 min-w-[110px] text-left">CCCD</th>}
+                {isColVisible('customerAddress') && <th className="p-3 min-w-[210px] text-left">Địa chỉ</th>}
+                {isColVisible('productCode') && <th className="p-3 min-w-[110px] text-left">Mã HH</th>}
+                {isColVisible('productName') && <th className="p-3 min-w-[210px] text-left">Tên HH</th>}
+                {isColVisible('saleUnit') && <th className="p-3 min-w-[85px] text-center">ĐVT_Bán</th>}
+                {isColVisible('quantity') && <th className="p-3 min-w-[95px] text-right">Số lượng</th>}
+                {isColVisible('preTaxPrice') && <th className="p-3 min-w-[135px] text-right">Đơn giá bán trước thuế</th>}
+                {isColVisible('itemSubtotal') && <th className="p-3 min-w-[130px] text-right">Thành tiền từng mặt hàng</th>}
+                {isColVisible('itemDiscount') && <th className="p-3 min-w-[130px] text-right">Chiết khấu từng mặt hàng</th>}
+                {isColVisible('itemVatRate') && <th className="p-3 min-w-[100px] text-center">Thuế suất GTGT</th>}
+                {isColVisible('itemVatAmount') && <th className="p-3 min-w-[120px] text-right">Thuế GTGT từng mặt hàng</th>}
+                {isColVisible('itemTotalAmount') && <th className="p-3 min-w-[130px] text-right">Tổng TT từng mặt hàng</th>}
+                {isColVisible('orderTotalPreTax') && (
+                  <th className="p-3 min-w-[135px] text-right font-bold text-slate-900 bg-slate-200/70">
+                    Tổng thành tiền
+                  </th>
+                )}
+                {isColVisible('orderDiscount') && <th className="p-3 min-w-[135px] text-right">Chiết khấu giảm giá tổng đơn</th>}
+                {isColVisible('orderTotalVat') && (
+                  <th className="p-3 min-w-[125px] text-right font-bold text-amber-950 bg-amber-100/70">
+                    Tổng thuế GTGT
+                  </th>
+                )}
+                {isColVisible('orderTotalPayment') && (
+                  <th className="p-3 min-w-[145px] text-right font-bold text-blue-950 bg-blue-100/80">
+                    Tổng tiền thanh toán
+                  </th>
+                )}
+                {isColVisible('postTaxPrice') && (
+                  <th className="p-3 min-w-[155px] text-right bg-amber-100/60 border-x border-amber-200 text-amber-950">
+                    Đơn giá bán sau thuế
+                  </th>
+                )}
+                {isColVisible('paymentMethod') && <th className="p-3 min-w-[140px] text-center">Phương thức thanh toán</th>}
+                {isColVisible('subtotalByVat') && (
+                  <th className="p-3 min-w-[185px] text-right font-bold text-sky-950 bg-sky-100/70">
+                    Tổng thành tiền theo từng thuế suất
+                  </th>
+                )}
+                {isColVisible('vatByVat') && (
+                  <th className="p-3 min-w-[175px] text-right font-bold text-amber-950 bg-amber-100/50">
+                    Tổng thuế theo từng thuế suất
+                  </th>
+                )}
+                {isColVisible('actions') && <th className="p-3 w-20 text-center">Thao tác</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 text-xs">
               {flattenedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={27} className="p-12 text-center text-slate-400">
+                  <td colSpan={visibleColCount} className="p-12 text-center text-slate-400">
                     Không tìm thấy dữ liệu mặt hàng nào phù hợp với bộ lọc.
                   </td>
                 </tr>
@@ -689,6 +831,8 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                   const orderBorderClass = isFirstRow && idx > 0 ? 'border-t-2 border-slate-300' : '';
 
                   const isCancelled = order.deliveryStatus === 'cancelled';
+                  const normalizedCode = String(order.orderCode || '').trim().toUpperCase();
+                  const isDupOrderCode = Boolean(normalizedCode && duplicateOrderCodes.has(normalizedCode));
 
                   return (
                     <tr
@@ -696,6 +840,8 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       className={`hover:bg-blue-50/40 transition-colors ${orderBorderClass} ${
                         isCancelled
                           ? 'bg-slate-50/80 opacity-75 border-l-4 border-l-rose-400'
+                          : isDupOrderCode
+                          ? 'bg-rose-50/50 hover:bg-rose-100/50 border-l-4 border-l-rose-600'
                           : isFirstRow
                           ? 'bg-white'
                           : 'bg-slate-50/20'
@@ -714,18 +860,31 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                               type="button"
                               onClick={() => onViewOrder(order)}
                               className={`hover:underline cursor-pointer ${
-                                isCancelled ? 'line-through text-slate-500 hover:text-slate-700' : 'hover:text-blue-900'
+                                isCancelled
+                                  ? 'line-through text-slate-500 hover:text-slate-700'
+                                  : isDupOrderCode
+                                  ? 'text-rose-700 hover:text-rose-900'
+                                  : 'hover:text-blue-900'
                               }`}
                               title="Bấm để xem chi tiết đơn hàng"
                             >
                               {order.orderCode}
                             </button>
+                            {isDupOrderCode && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold shadow-2xs"
+                                title={`Cảnh báo: Mã đơn "${order.orderCode}" đang bị trùng với đơn hàng khác`}
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                Trùng mã đơn
+                              </span>
+                            )}
                             {isCancelled && (
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-600 text-white font-black shadow-2xs">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold shadow-2xs">
                                 ĐÃ HỦY
                               </span>
                             )}
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-normal">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-normal">
                               {order.items.length} món
                             </span>
                           </div>
@@ -735,379 +894,464 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       </td>
 
                       {/* 2. Ngày tháng */}
-                      <td className="p-3 text-slate-600 whitespace-nowrap">
-                        {isFirstRow ? formatDate(order.orderDate) : <span className="text-slate-300">—</span>}
-                      </td>
+                      {isColVisible('orderDate') && (
+                        <td className="p-3 text-slate-600 whitespace-nowrap">
+                          {isFirstRow ? formatDate(order.orderDate) : <span className="text-slate-300">—</span>}
+                        </td>
+                      )}
 
-                      {/* Mã khách hàng (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 font-mono whitespace-nowrap">
-                        {isFirstRow ? (
-                          <span className="font-bold text-slate-800">
-                            {order.customerCode || '—'}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 italic select-none">〃</span>
-                        )}
-                      </td>
+                      {/* Mã khách hàng */}
+                      {isColVisible('customerCode') && (
+                        <td className="p-3 font-mono whitespace-nowrap">
+                          {isFirstRow ? (
+                            <span className="font-bold text-slate-800">
+                              {order.customerCode || '—'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 italic select-none">〃</span>
+                          )}
+                        </td>
+                      )}
 
-                      {/* 3. Tên khách hàng (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3">
-                        {isFirstRow ? (
-                          <div className="font-semibold text-slate-900 leading-snug">
-                            {order.customerName}
-                          </div>
-                        ) : (
-                          <span className="text-slate-300 italic select-none">〃</span>
-                        )}
-                      </td>
+                      {/* 3. Tên khách hàng */}
+                      {isColVisible('customerName') && (
+                        <td className="p-3">
+                          {isFirstRow ? (
+                            <div className="font-semibold text-slate-900 leading-snug">
+                              {order.customerName}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 italic select-none">〃</span>
+                          )}
+                        </td>
+                      )}
 
-                      {/* 4. MST (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 font-mono">
-                        {isFirstRow ? (
-                          <span className="text-slate-700 font-medium">
-                            {order.customerTaxCode || '—'}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 italic select-none">〃</span>
-                        )}
-                      </td>
+                      {/* 4. MST */}
+                      {isColVisible('customerTaxCode') && (
+                        <td className="p-3 font-mono">
+                          {isFirstRow ? (
+                            <span className="text-slate-700 font-medium">
+                              {order.customerTaxCode || '—'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 italic select-none">〃</span>
+                          )}
+                        </td>
+                      )}
 
-                      {/* 5. CCCD (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 font-mono">
-                        {isFirstRow ? (
-                          <span className="text-slate-700 font-medium">
-                            {order.customerIdCard || '—'}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 italic select-none">〃</span>
-                        )}
-                      </td>
+                      {/* 5. CCCD */}
+                      {isColVisible('customerIdCard') && (
+                        <td className="p-3 font-mono">
+                          {isFirstRow ? (
+                            <span className="text-slate-700 font-medium">
+                              {order.customerIdCard || '—'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 italic select-none">〃</span>
+                          )}
+                        </td>
+                      )}
 
-                      {/* 6. Địa chỉ (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-slate-600">
-                        {isFirstRow ? (
-                          <span className="line-clamp-2" title={order.customerAddress}>
-                            {order.customerAddress || '—'}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 italic select-none">〃</span>
-                        )}
-                      </td>
+                      {/* 6. Địa chỉ */}
+                      {isColVisible('customerAddress') && (
+                        <td className="p-3 text-slate-600">
+                          {isFirstRow ? (
+                            <span className="line-clamp-2" title={order.customerAddress}>
+                              {order.customerAddress || '—'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 italic select-none">〃</span>
+                          )}
+                        </td>
+                      )}
 
                       {/* 7. Mã HH */}
-                      <td className="p-3 font-mono font-bold text-indigo-700 whitespace-nowrap">
-                        {item.productCode}
-                      </td>
+                      {isColVisible('productCode') && (
+                        <td className="p-3 font-mono font-bold text-indigo-700 whitespace-nowrap">
+                          {item.productCode}
+                        </td>
+                      )}
 
                       {/* 8. Tên HH */}
-                      <td className="p-3 font-medium text-slate-900">
-                        {item.productName}
-                      </td>
+                      {isColVisible('productName') && (
+                        <td className="p-3 font-medium text-slate-900">
+                          {item.productName}
+                        </td>
+                      )}
 
                       {/* 9. ĐVT_Bán */}
-                      <td className="p-3 text-center">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium text-[11px]">
-                          {item.saleUnit}
-                        </span>
-                      </td>
+                      {isColVisible('saleUnit') && (
+                        <td className="p-3 text-center">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                            {item.saleUnit}
+                          </span>
+                        </td>
+                      )}
 
                       {/* 10. Số lượng */}
-                      <td className="p-3 text-right font-black text-slate-900">
-                        {formatNumber(item.quantity)}
-                      </td>
+                      {isColVisible('quantity') && (
+                        <td className="p-3 text-right font-bold text-slate-900">
+                          {formatNumber(item.quantity)}
+                        </td>
+                      )}
 
-                      {/* 11. Đơn giá bán trước thuế (2 số thập phân) */}
-                      <td className="p-3 text-right font-mono font-bold text-slate-800">
-                        {formatNumber(item.preTaxPrice, 2)} ₫
-                      </td>
+                      {/* 11. Đơn giá bán trước thuế */}
+                      {isColVisible('preTaxPrice') && (
+                        <td className="p-3 text-right font-mono font-semibold text-slate-800 whitespace-nowrap">
+                          {formatNumber(item.preTaxPrice, 2)} ₫
+                        </td>
+                      )}
 
                       {/* 12. Thành tiền từng mặt hàng */}
-                      <td className="p-3 text-right font-mono font-semibold text-slate-900">
-                        {formatCurrency(item.subtotal)}
-                      </td>
+                      {isColVisible('itemSubtotal') && (
+                        <td className="p-3 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
+                          {formatCurrency(item.subtotal)}
+                        </td>
+                      )}
 
                       {/* 13. Chiết khấu giảm giá từng mặt hàng */}
-                      <td className="p-3 text-right font-mono">
-                        {item.itemDiscount && item.itemDiscount > 0 ? (
-                          <span className="text-amber-700 font-semibold">
-                            -{formatCurrency(item.itemDiscount)}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">0 ₫</span>
-                        )}
-                      </td>
-
-                      {/* 14. Thuế suất GTGT từng mặt hàng */}
-                      <td className="p-3 text-center font-mono">
-                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold text-[11px]">
-                          {item.vatRate || 0}%
-                        </span>
-                      </td>
-
-                      {/* 15. Thuế GTGT từng mặt hàng */}
-                      <td className="p-3 text-right font-mono text-slate-700">
-                        {formatCurrency(item.vatAmount)}
-                      </td>
-
-                      {/* 16. Tổng TT từng mặt hàng */}
-                      <td className="p-3 text-right font-mono font-bold text-slate-900">
-                        {formatCurrency(item.totalAmount)}
-                      </td>
-
-                      {/* Tổng thành tiền đơn hàng (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-right font-mono font-bold text-slate-900 bg-slate-50/50">
-                        {isFirstRow ? (
-                          formatCurrency(order.totalPreTax || order.items.reduce((s, it) => s + (it.subtotal || 0), 0))
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
-
-                      {/* Chiết khấu giảm giá tổng đơn hàng (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-right font-mono">
-                        {isFirstRow ? (
-                          order.orderDiscount > 0 ? (
-                            <span className="text-amber-700 font-bold">
-                              -{formatCurrency(order.orderDiscount)}
+                      {isColVisible('itemDiscount') && (
+                        <td className="p-3 text-right font-mono whitespace-nowrap">
+                          {item.itemDiscount && item.itemDiscount > 0 ? (
+                            <span className="text-amber-700 font-semibold">
+                              -{formatCurrency(item.itemDiscount)}
                             </span>
                           ) : (
                             <span className="text-slate-400">0 ₫</span>
-                          )
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
+                          )}
+                        </td>
+                      )}
 
-                      {/* Tổng thuế GTGT (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-right font-mono">
-                        {isFirstRow ? (
-                          <span className="font-semibold text-slate-800">
-                            {formatCurrency(order.totalVat)}
+                      {/* 14. Thuế suất GTGT từng mặt hàng */}
+                      {isColVisible('itemVatRate') && (
+                        <td className="p-3 text-center font-mono">
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">
+                            {item.vatRate || 0}%
                           </span>
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
+                        </td>
+                      )}
 
-                      {/* Tổng tiền thanh toán (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-right font-mono">
-                        {isFirstRow ? (
-                          <span className="font-black text-sm text-blue-900 bg-blue-50/80 px-2.5 py-1 rounded-lg inline-block border border-blue-200/60 shadow-2xs">
-                            {formatCurrency(order.totalAmount)}
-                          </span>
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
+                      {/* 15. Thuế GTGT từng mặt hàng */}
+                      {isColVisible('itemVatAmount') && (
+                        <td className="p-3 text-right font-mono text-slate-700 whitespace-nowrap">
+                          {formatCurrency(item.vatAmount)}
+                        </td>
+                      )}
 
-                      {/* Đơn giá bán sau thuế (Cho phép sửa trực tiếp, tự động tính lại đơn giá trước thuế với 2 số thập phân) */}
-                      <td className="p-3 text-right font-mono bg-amber-50/40 border-x border-amber-200">
-                        {isEditing ? (
-                          <div className="flex items-center justify-end gap-1">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={tempPostTaxPrice}
-                              onChange={(e) => setTempPostTaxPrice(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSavePostTaxPrice(order, itemIndex);
-                                if (e.key === 'Escape') handleCancelEdit();
-                              }}
-                              className="w-28 px-2 py-1 text-right font-bold text-xs bg-white border-2 border-amber-500 rounded-lg focus:outline-hidden"
-                              autoFocus
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSavePostTaxPrice(order, itemIndex)}
-                              className="p-1 text-emerald-700 hover:bg-emerald-100 rounded-md cursor-pointer"
-                              title="Lưu đơn giá sau thuế"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleCancelEdit}
-                              className="p-1 text-rose-700 hover:bg-rose-100 rounded-md cursor-pointer"
-                              title="Hủy"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : order.deliveryStatus === 'completed' && !isAdmin ? (
-                          <div
-                            className="flex items-center justify-end gap-1.5 p-1 text-slate-500 cursor-not-allowed"
-                            title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
-                          >
-                            <span className="font-black text-slate-700">
-                              {formatNumber(currentPostTaxPrice, 2)} ₫
-                            </span>
-                            <Lock className="w-3 h-3 text-amber-600 shrink-0" />
-                          </div>
-                        ) : (
-                          <div
-                            onClick={() => handleStartEditPostTax(order, item)}
-                            className="group flex items-center justify-end gap-1.5 cursor-pointer hover:bg-amber-100/60 p-1 rounded-md transition-colors"
-                            title="Bấm để sửa đơn giá bán sau thuế (đơn giá trước thuế sẽ tự động tính lại với 2 số thập phân)"
-                          >
-                            <span className="font-black text-amber-950">
-                              {formatNumber(currentPostTaxPrice, 2)} ₫
-                            </span>
-                            <Edit className="w-3.5 h-3.5 text-amber-600 opacity-40 group-hover:opacity-100 transition-opacity" />
-                          </div>
-                        )}
-                      </td>
+                      {/* 16. Tổng TT từng mặt hàng */}
+                      {isColVisible('itemTotalAmount') && (
+                        <td className="p-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                          {formatCurrency(item.totalAmount)}
+                        </td>
+                      )}
 
-                      {/* Phương thức thanh toán (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-center whitespace-nowrap">
-                        {isFirstRow ? (
-                          <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                              order.paymentMethod === 'cash'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : order.paymentMethod === 'transfer'
-                                ? 'bg-blue-50 text-blue-700 border-blue-200'
-                                : order.paymentMethod === 'debt_offset'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                : 'bg-purple-50 text-purple-700 border-purple-200'
-                            }`}
-                          >
-                            {formatPaymentMethod(order.paymentMethod)}
-                          </span>
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
+                      {/* Tổng thành tiền đơn hàng */}
+                      {isColVisible('orderTotalPreTax') && (
+                        <td className="p-3 text-right font-mono font-bold text-slate-900 bg-slate-100/50 whitespace-nowrap">
+                          {isFirstRow ? (
+                            formatCurrency(order.totalPreTax || order.items.reduce((s, it) => s + (it.subtotal || 0), 0))
+                          ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
 
-                      {/* Tổng thành tiền theo từng thuế suất (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-right font-mono bg-blue-50/20">
-                        {isFirstRow ? (
-                          (() => {
-                            const subtotalMap = new Map<number, number>();
-                            order.items.forEach((it) => {
-                              const r = it.vatRate || 0;
-                              subtotalMap.set(r, (subtotalMap.get(r) || 0) + (it.subtotal || 0));
-                            });
-                            const breakdown = Array.from(subtotalMap.entries()).sort((a, b) => a[0] - b[0]);
-                            return (
-                              <div className="flex flex-col items-end gap-1">
-                                {breakdown.map(([rate, amt]) => (
-                                  <span
-                                    key={rate}
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-semibold whitespace-nowrap text-[11px]"
-                                  >
-                                    <span className="text-[10px] text-blue-700 font-bold">Thuế {rate}%:</span>
-                                    <span>{formatCurrency(amt)}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            );
-                          })()
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
+                      {/* Chiết khấu giảm giá tổng đơn hàng */}
+                      {isColVisible('orderDiscount') && (
+                        <td className="p-3 text-right font-mono whitespace-nowrap">
+                          {isFirstRow ? (
+                            order.orderDiscount > 0 ? (
+                              <span className="text-amber-700 font-bold">
+                                -{formatCurrency(order.orderDiscount)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">0 ₫</span>
+                            )
+                          ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
 
-                      {/* Tổng thuế GTGT theo từng thuế suất (Chỉ hiện dòng đầu tiên của đơn hàng) */}
-                      <td className="p-3 text-right font-mono bg-amber-50/30">
-                        {isFirstRow ? (
-                          (() => {
-                            const taxMap = new Map<number, number>();
-                            order.items.forEach((it) => {
-                              const r = it.vatRate || 0;
-                              taxMap.set(r, (taxMap.get(r) || 0) + (it.vatAmount || 0));
-                            });
-                            const breakdown = Array.from(taxMap.entries()).sort((a, b) => a[0] - b[0]);
-                            return (
-                              <div className="flex flex-col items-end gap-1">
-                                {breakdown.map(([rate, amt]) => (
-                                  <span
-                                    key={rate}
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 font-semibold whitespace-nowrap text-[11px]"
-                                  >
-                                    <span className="text-[10px] text-amber-700 font-bold">Thuế {rate}%:</span>
-                                    <span>{formatCurrency(amt)}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            );
-                          })()
-                        ) : (
-                          <span className="text-slate-200 select-none">—</span>
-                        )}
-                      </td>
-
-                      {/* Thao tác */}
-                      <td className="p-3 text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onViewOrder(order)}
-                            className="p-1 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md cursor-pointer"
-                            title="Xem phiếu đơn hàng"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                          {order.deliveryStatus === 'completed' && !isAdmin ? (
-                            <span
-                              className="p-1 text-amber-500 cursor-not-allowed inline-flex items-center"
-                              title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
-                            >
-                              <Lock className="w-3.5 h-3.5" />
+                      {/* Tổng thuế GTGT */}
+                      {isColVisible('orderTotalVat') && (
+                        <td className="p-3 text-right font-mono bg-amber-50/40 whitespace-nowrap">
+                          {isFirstRow ? (
+                            <span className="font-semibold text-amber-950">
+                              {formatCurrency(order.totalVat)}
                             </span>
                           ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Tổng tiền thanh toán */}
+                      {isColVisible('orderTotalPayment') && (
+                        <td className="p-3 text-right font-mono bg-blue-50/40 whitespace-nowrap">
+                          {isFirstRow ? (
+                            <span className="font-bold text-blue-950">
+                              {formatCurrency(order.totalAmount)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Đơn giá bán sau thuế */}
+                      {isColVisible('postTaxPrice') && (
+                        <td className="p-3 text-right font-mono bg-amber-50/40 border-x border-amber-200 whitespace-nowrap">
+                          {isEditing ? (
+                            <div className="flex items-center justify-end gap-1">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={tempPostTaxPrice}
+                                onChange={(e) => setTempPostTaxPrice(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSavePostTaxPrice(order, itemIndex);
+                                  if (e.key === 'Escape') handleCancelEdit();
+                                }}
+                                className="w-28 px-2 py-1 text-right font-bold text-xs bg-white border-2 border-amber-500 rounded-lg focus:outline-hidden"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSavePostTaxPrice(order, itemIndex)}
+                                className="p-1 text-emerald-700 hover:bg-emerald-100 rounded-md cursor-pointer"
+                                title="Lưu đơn giá sau thuế"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCancelEdit}
+                                className="p-1 text-rose-700 hover:bg-rose-100 rounded-md cursor-pointer"
+                                title="Hủy"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : order.deliveryStatus === 'completed' && !isAdmin ? (
+                            <div
+                              className="flex items-center justify-end gap-1.5 p-1 text-slate-500 cursor-not-allowed"
+                              title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
+                            >
+                              <span className="font-bold text-slate-700">
+                                {formatNumber(currentPostTaxPrice, 2)} ₫
+                              </span>
+                              <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                            </div>
+                          ) : (
+                            <div
+                              onClick={() => handleStartEditPostTax(order, item)}
+                              className="group flex items-center justify-end gap-1.5 cursor-pointer hover:bg-amber-100/60 p-1 rounded-md transition-colors"
+                              title="Bấm để sửa đơn giá bán sau thuế (đơn giá trước thuế sẽ tự động tính lại với 2 số thập phân)"
+                            >
+                              <span className="font-bold text-amber-950">
+                                {formatNumber(currentPostTaxPrice, 2)} ₫
+                              </span>
+                              <Edit className="w-3.5 h-3.5 text-amber-600 opacity-40 group-hover:opacity-100 transition-opacity" />
+                            </div>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Phương thức thanh toán */}
+                      {isColVisible('paymentMethod') && (
+                        <td className="p-3 text-center whitespace-nowrap">
+                          {isFirstRow ? (
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                                order.paymentMethod === 'cash'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : order.paymentMethod === 'transfer'
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : order.paymentMethod === 'debt_offset'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-purple-50 text-purple-700 border-purple-200'
+                              }`}
+                            >
+                              {formatPaymentMethod(order.paymentMethod)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Tổng thành tiền theo từng thuế suất */}
+                      {isColVisible('subtotalByVat') && (
+                        <td className="p-3 text-right font-mono bg-sky-50/30">
+                          {isFirstRow ? (
+                            (() => {
+                              const subtotalMap = new Map<number, number>();
+                              order.items.forEach((it) => {
+                                const r = it.vatRate || 0;
+                                subtotalMap.set(r, (subtotalMap.get(r) || 0) + (it.subtotal || 0));
+                              });
+                              const breakdown = Array.from(subtotalMap.entries()).sort((a, b) => a[0] - b[0]);
+                              return (
+                                <div className="flex flex-col items-end gap-1">
+                                  {breakdown.map(([rate, amt]) => (
+                                    <span
+                                      key={rate}
+                                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200 font-semibold whitespace-nowrap text-xs"
+                                    >
+                                      <span className="text-sky-700 font-bold">Thuế {rate}%:</span>
+                                      <span>{formatCurrency(amt)}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })()
+                          ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Tổng thuế GTGT theo từng thuế suất */}
+                      {isColVisible('vatByVat') && (
+                        <td className="p-3 text-right font-mono bg-amber-50/30">
+                          {isFirstRow ? (
+                            (() => {
+                              const taxMap = new Map<number, number>();
+                              order.items.forEach((it) => {
+                                const r = it.vatRate || 0;
+                                taxMap.set(r, (taxMap.get(r) || 0) + (it.vatAmount || 0));
+                              });
+                              const breakdown = Array.from(taxMap.entries()).sort((a, b) => a[0] - b[0]);
+                              return (
+                                <div className="flex flex-col items-end gap-1">
+                                  {breakdown.map(([rate, amt]) => (
+                                    <span
+                                      key={rate}
+                                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 font-semibold whitespace-nowrap text-xs"
+                                    >
+                                      <span className="text-amber-700 font-bold">Thuế {rate}%:</span>
+                                      <span>{formatCurrency(amt)}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })()
+                          ) : (
+                            <span className="text-slate-200 select-none">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Thao tác */}
+                      {isColVisible('actions') && (
+                        <td className="p-3 text-center">
+                          <div className="flex items-center justify-center gap-1">
                             <button
                               type="button"
-                              onClick={() => onEditOrder(order)}
-                              className="p-1 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-md cursor-pointer"
-                              title="Chỉnh sửa toàn bộ đơn hàng"
+                              onClick={() => onViewOrder(order)}
+                              className="p-1 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md cursor-pointer"
+                              title="Xem phiếu đơn hàng"
                             >
-                              <Edit className="w-3.5 h-3.5" />
+                              <Eye className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                        </div>
-                      </td>
+                            {order.deliveryStatus === 'completed' && !isAdmin ? (
+                              <span
+                                className="p-1 text-amber-500 cursor-not-allowed inline-flex items-center"
+                                title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onEditOrder(order)}
+                                className="p-1 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-md cursor-pointer"
+                                title="Chỉnh sửa toàn bộ đơn hàng"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
               )}
             </tbody>
-            {flattenedRows.length > 0 && (
-              <tfoot className="sticky bottom-0 z-20 bg-slate-100 font-bold text-slate-800 border-t-2 border-slate-300 text-xs shadow-md">
-                <tr>
-                  <td colSpan={11} className="p-3 text-right uppercase tracking-wider font-black text-slate-700">
-                    Tổng cộng ({kpiStats.orderCount} đơn, {kpiStats.rowCount} mặt hàng):
-                  </td>
-                  <td className="p-3 text-right font-black text-blue-900 bg-blue-50/50 whitespace-nowrap">
-                    {formatNumber(kpiStats.totalQuantity)}
-                  </td>
-                  <td className="p-3"></td>
-                  <td className="p-3 text-right font-bold text-slate-900 whitespace-nowrap">
-                    {formatCurrency(kpiStats.totalPreTaxSum)}
-                  </td>
-                  <td className="p-3 text-right font-semibold text-rose-700 whitespace-nowrap">
-                    {formatCurrency(kpiStats.totalItemDiscountSum)}
-                  </td>
-                  <td className="p-3"></td>
-                  <td className="p-3 text-right font-bold text-amber-900 bg-amber-50/50 whitespace-nowrap">
-                    {formatCurrency(kpiStats.totalVatSum)}
-                  </td>
-                  <td className="p-3 text-right font-bold text-slate-900 whitespace-nowrap">
-                    {formatCurrency(kpiStats.totalItemAmountSum)}
-                  </td>
-                  <td className="p-3 text-right font-bold text-slate-800 bg-slate-200/50 whitespace-nowrap">
-                    {formatCurrency(kpiStats.totalPreTaxSum)}
-                  </td>
-                  <td className="p-3"></td>
-                  <td className="p-3 text-right font-bold text-amber-900 whitespace-nowrap">
-                    {formatCurrency(kpiStats.totalVatSum)}
-                  </td>
-                  <td className="p-3 text-right font-black text-blue-950 bg-blue-100/60 whitespace-nowrap text-sm">
-                    {formatCurrency(kpiStats.totalPaymentSum)}
-                  </td>
-                  <td colSpan={5} className="p-3"></td>
-                </tr>
-              </tfoot>
-            )}
+            {flattenedRows.length > 0 && (() => {
+              const leadingKeys = [
+                'stt',
+                'orderCode',
+                'orderDate',
+                'customerCode',
+                'customerName',
+                'customerTaxCode',
+                'customerIdCard',
+                'customerAddress',
+                'productCode',
+                'productName',
+                'saleUnit',
+              ];
+              const leadingVisibleCount = leadingKeys.filter((k) => isColVisible(k)).length;
+              return (
+                <tfoot className="sticky bottom-0 z-20 bg-slate-200/95 font-bold text-slate-900 border-t-2 border-slate-400 text-xs shadow-[0_-2px_8px_rgba(15,23,42,0.08)]">
+                  <tr>
+                    <td
+                      colSpan={leadingVisibleCount}
+                      className="p-3 text-right uppercase tracking-wider font-bold text-slate-800"
+                    >
+                      Tổng cộng ({kpiStats.orderCount} đơn, {kpiStats.rowCount} mặt hàng):
+                    </td>
+                    {isColVisible('quantity') && <td className="p-3"></td>}
+                    {isColVisible('preTaxPrice') && <td className="p-3"></td>}
+                    {isColVisible('itemSubtotal') && (
+                      <td className="p-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalPreTaxSum)}
+                      </td>
+                    )}
+                    {isColVisible('itemDiscount') && (
+                      <td className="p-3 text-right font-mono font-bold text-rose-700 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalItemDiscountSum)}
+                      </td>
+                    )}
+                    {isColVisible('itemVatRate') && <td className="p-3"></td>}
+                    {isColVisible('itemVatAmount') && (
+                      <td className="p-3 text-right font-mono font-bold text-amber-950 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalVatSum)}
+                      </td>
+                    )}
+                    {isColVisible('itemTotalAmount') && (
+                      <td className="p-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalItemAmountSum)}
+                      </td>
+                    )}
+                    {isColVisible('orderTotalPreTax') && (
+                      <td className="p-3 text-right font-mono font-bold text-slate-900 bg-slate-300/60 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalPreTaxSum)}
+                      </td>
+                    )}
+                    {isColVisible('orderDiscount') && <td className="p-3"></td>}
+                    {isColVisible('orderTotalVat') && (
+                      <td className="p-3 text-right font-mono font-bold text-amber-950 bg-amber-100/80 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalVatSum)}
+                      </td>
+                    )}
+                    {isColVisible('orderTotalPayment') && (
+                      <td className="p-3 text-right font-mono font-bold text-blue-950 bg-blue-100/90 whitespace-nowrap">
+                        {formatCurrency(kpiStats.totalPaymentSum)}
+                      </td>
+                    )}
+                    {isColVisible('postTaxPrice') && <td className="p-3 bg-amber-100/50 border-x border-amber-200"></td>}
+                    {isColVisible('paymentMethod') && <td className="p-3"></td>}
+                    {isColVisible('subtotalByVat') && <td className="p-3 bg-sky-100/50"></td>}
+                    {isColVisible('vatByVat') && <td className="p-3 bg-amber-100/40"></td>}
+                    {isColVisible('actions') && <td className="p-3"></td>}
+                  </tr>
+                </tfoot>
+              );
+            })()}
           </table>
         </div>
       </div>

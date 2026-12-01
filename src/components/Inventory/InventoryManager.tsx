@@ -9,7 +9,9 @@ import {
   downloadSupplierTemplate,
 } from '../../services/excelService';
 import { PurchaseFormModal } from './PurchaseFormModal';
+import { PurchaseDetailModal } from './PurchaseDetailModal';
 import { SupplierModal } from './SupplierModal';
+import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import { ExcelDuplicateConflictModal, ConflictItem } from '../Common/ExcelDuplicateConflictModal';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
 import { PurchaseExcelSyncModal, ParsedBillCheck, ParsedItemCheck } from './PurchaseExcelSyncModal';
@@ -26,6 +28,7 @@ import {
   Trash2,
   Eye,
   Layers,
+  ClipboardList,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -37,6 +40,51 @@ import {
   X
 } from 'lucide-react';
 
+const PURCHASE_DETAIL_COLS_STORAGE_KEY = 'sm_cols_purchase_details_v1';
+
+const PURCHASE_DETAIL_COLUMNS: ColumnOption[] = [
+  { key: 'select', label: 'Chọn', required: true },
+  { key: 'stt', label: 'STT', required: true },
+  { key: 'billNo', label: 'Mã phiếu (Bill No)', required: true },
+  { key: 'purchaseDate', label: 'Ngày nhập' },
+  { key: 'supplierTaxCode', label: 'MST' },
+  { key: 'supplierCode', label: 'Đơn vị CC' },
+  { key: 'supplierName', label: 'Tên Đơn vị CC' },
+  { key: 'productCode', label: 'Mã HH' },
+  { key: 'productName', label: 'Tên Hàng Hóa' },
+  { key: 'purchaseUnit', label: 'ĐVT_Mua' },
+  { key: 'quantity', label: 'Số lượng' },
+  { key: 'unitPrice', label: 'Đơn giá nhập (10 số TP)' },
+  { key: 'amount', label: 'Thành tiền' },
+  { key: 'vatRate', label: 'Thuế %' },
+  { key: 'vatAmount', label: 'Tiền thuế GTGT' },
+  { key: 'billSubtotal', label: 'Thành tiền tổng Bill' },
+  { key: 'billTotalVat', label: 'Tổng thuế GTGT' },
+  { key: 'billTotalAmount', label: 'TT thanh toán' },
+  { key: 'cumulativeQuantity', label: 'SL nhập lũy kế' },
+  { key: 'actions', label: 'Thao tác', required: true },
+];
+
+const DEFAULT_PURCHASE_DETAIL_COL_KEYS = PURCHASE_DETAIL_COLUMNS.map((c) => c.key);
+
+type ReceiptDatePreset =
+  | 'all'
+  | 'today'
+  | 'yesterday'
+  | '7days'
+  | '30days'
+  | 'this_month'
+  | 'last_month'
+  | 'this_year'
+  | 'custom';
+
+const toLocalDateStr = (d: Date) => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 interface InventoryManagerProps {
   purchases: PurchaseBill[];
   suppliers: Supplier[];
@@ -45,6 +93,7 @@ interface InventoryManagerProps {
   settings: AppSettings;
   onSavePurchase: (bill: PurchaseBill) => void;
   onDeletePurchase: (billId: string) => void;
+  onBatchDeletePurchases?: (billIds: string[]) => void;
   onBatchUpdatePurchases: (bills: PurchaseBill[]) => void;
   onSaveSupplier: (supplier: Supplier) => void;
   onDeleteSupplier: (supplierId: string) => void;
@@ -61,6 +110,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   settings,
   onSavePurchase,
   onDeletePurchase,
+  onBatchDeletePurchases,
   onBatchUpdatePurchases,
   onSaveSupplier,
   onDeleteSupplier,
@@ -70,7 +120,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 }) => {
   const confirm = useConfirm();
   const isEnterprise = settings.uiTheme === 'enterprise_minimal';
-  const [activeSubTab, setActiveSubTab] = useState<'purchases' | 'suppliers'>('purchases');
+  const isAdmin = currentUser?.role === 'admin';
+  const [activeSubTab, setActiveSubTab] = useState<'receipts' | 'purchases' | 'suppliers'>('receipts');
 
   // Excel Purchase Inspection & Sync Modal
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
@@ -151,31 +202,194 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     };
   }, [purchases, existingProductCodesMap, existingSupplierMap]);
 
-  // Search & Date range filter
+  // Duplicate Mã phiếu (billNo) detection across all purchase bills
+  const duplicateBillNos = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    purchases.forEach((b) => {
+      const code = (b.billNo || '').trim().toUpperCase();
+      if (!code) return;
+      if (!map.has(code)) map.set(code, new Set());
+      map.get(code)!.add(b.id);
+    });
+    const dupes = new Set<string>();
+    map.forEach((ids, code) => {
+      if (ids.size > 1) dupes.add(code);
+    });
+    return dupes;
+  }, [purchases]);
+
+  const duplicateBillCount = useMemo(() => {
+    return purchases.filter((b) => b.billNo && duplicateBillNos.has(b.billNo.trim().toUpperCase())).length;
+  }, [purchases, duplicateBillNos]);
+
+  // Search & Date range filter (for Chi tiết nhập hàng tab)
   const [searchTerm, setSearchTerm] = useState('');
   const [supplierSearch, setSupplierSearch] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [filterDuplicateBillNo, setFilterDuplicateBillNo] = useState(false);
 
   const hasActivePurchasesFilter =
     searchTerm.trim() !== '' ||
     startDate !== '' ||
     endDate !== '' ||
-    missingFilter !== 'all';
+    missingFilter !== 'all' ||
+    filterDuplicateBillNo;
 
   const handleResetPurchasesFilter = () => {
     setSearchTerm('');
     setStartDate('');
     setEndDate('');
     setMissingFilter('all');
+    setFilterDuplicateBillNo(false);
   };
 
-  // Selected bills for batch delete (Requirement 6)
+  // Column visibility state for Chi tiết nhập hàng (Đầu vào)
+  const [visibleDetailColumns, setVisibleDetailColumns] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(PURCHASE_DETAIL_COLS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const requiredKeys = PURCHASE_DETAIL_COLUMNS.filter((c) => c.required).map((c) => c.key);
+          return Array.from(new Set([...requiredKeys, ...parsed]));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_PURCHASE_DETAIL_COL_KEYS;
+  });
+
+  const handleToggleDetailColumn = (key: string) => {
+    const col = PURCHASE_DETAIL_COLUMNS.find((c) => c.key === key);
+    if (col?.required) return;
+    setVisibleDetailColumns((prev) => {
+      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+      try {
+        localStorage.setItem(PURCHASE_DETAIL_COLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleShowAllDetailColumns = () => {
+    setVisibleDetailColumns(DEFAULT_PURCHASE_DETAIL_COL_KEYS);
+    try {
+      localStorage.setItem(PURCHASE_DETAIL_COLS_STORAGE_KEY, JSON.stringify(DEFAULT_PURCHASE_DETAIL_COL_KEYS));
+    } catch {
+      // ignore
+    }
+  };
+
+  const isDetailColVisible = (key: string) => visibleDetailColumns.includes(key);
+  const visibleDetailColCount = PURCHASE_DETAIL_COLUMNS.filter((c) => isDetailColVisible(c.key)).length;
+  const leadingDetailColCount = [
+    'select',
+    'stt',
+    'billNo',
+    'purchaseDate',
+    'supplierTaxCode',
+    'supplierCode',
+    'supplierName',
+    'productCode',
+    'productName',
+    'purchaseUnit',
+    'quantity',
+    'unitPrice',
+    'amount',
+    'vatRate',
+    'vatAmount',
+  ].filter((k) => isDetailColVisible(k)).length;
+
+  // Selected bills for batch delete
   const [selectedBillIds, setSelectedBillIds] = useState<string[]>([]);
+
+  // Filters, sort & multi-select for Danh sách phiếu nhập tab
+  const [receiptSearchTerm, setReceiptSearchTerm] = useState('');
+  const [receiptStartDate, setReceiptStartDate] = useState('');
+  const [receiptEndDate, setReceiptEndDate] = useState('');
+  const [receiptDatePreset, setReceiptDatePreset] = useState<ReceiptDatePreset>('all');
+  const [receiptSupplierFilter, setReceiptSupplierFilter] = useState<string>('all');
+  const [receiptFilterDuplicate, setReceiptFilterDuplicate] = useState(false);
+  const [receiptSortField, setReceiptSortField] = useState<'billNo' | 'purchaseDate' | 'supplierCode'>('purchaseDate');
+  const [receiptSortDirection, setReceiptSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [selectedReceiptIds, setSelectedReceiptIds] = useState<string[]>([]);
+
+  const handleApplyReceiptDatePreset = (preset: ReceiptDatePreset) => {
+    setReceiptDatePreset(preset);
+    const now = new Date();
+    const todayStr = toLocalDateStr(now);
+
+    if (preset === 'all') {
+      setReceiptStartDate('');
+      setReceiptEndDate('');
+    } else if (preset === 'today') {
+      setReceiptStartDate(todayStr);
+      setReceiptEndDate(todayStr);
+    } else if (preset === 'yesterday') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      const yStr = toLocalDateStr(y);
+      setReceiptStartDate(yStr);
+      setReceiptEndDate(yStr);
+    } else if (preset === '7days') {
+      const d = new Date(now);
+      d.setDate(d.getDate() - 6);
+      setReceiptStartDate(toLocalDateStr(d));
+      setReceiptEndDate(todayStr);
+    } else if (preset === '30days') {
+      const d = new Date(now);
+      d.setDate(d.getDate() - 29);
+      setReceiptStartDate(toLocalDateStr(d));
+      setReceiptEndDate(todayStr);
+    } else if (preset === 'this_month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setReceiptStartDate(toLocalDateStr(start));
+      setReceiptEndDate(todayStr);
+    } else if (preset === 'last_month') {
+      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const end = new Date(now.getFullYear(), now.getMonth(), 0);
+      setReceiptStartDate(toLocalDateStr(start));
+      setReceiptEndDate(toLocalDateStr(end));
+    } else if (preset === 'this_year') {
+      const start = new Date(now.getFullYear(), 0, 1);
+      setReceiptStartDate(toLocalDateStr(start));
+      setReceiptEndDate(todayStr);
+    }
+  };
+
+  const handleSortReceipts = (field: 'billNo' | 'purchaseDate' | 'supplierCode') => {
+    if (receiptSortField === field) {
+      setReceiptSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setReceiptSortField(field);
+      setReceiptSortDirection(field === 'purchaseDate' ? 'desc' : 'asc');
+    }
+  };
+
+  const hasActiveReceiptFilter =
+    receiptSearchTerm.trim() !== '' ||
+    receiptStartDate !== '' ||
+    receiptEndDate !== '' ||
+    receiptSupplierFilter !== 'all' ||
+    receiptFilterDuplicate;
+
+  const handleResetReceiptFilter = () => {
+    setReceiptSearchTerm('');
+    setReceiptStartDate('');
+    setReceiptEndDate('');
+    setReceiptDatePreset('all');
+    setReceiptSupplierFilter('all');
+    setReceiptFilterDuplicate(false);
+  };
 
   // Modals
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [editingBill, setEditingBill] = useState<PurchaseBill | null>(null);
+  const [viewingBill, setViewingBill] = useState<PurchaseBill | null>(null);
 
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
@@ -308,8 +522,13 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       });
     }
 
+    // Filter by duplicate Mã phiếu
+    if (filterDuplicateBillNo) {
+      filtered = filtered.filter((r) => r.billNo && duplicateBillNos.has(r.billNo.trim().toUpperCase()));
+    }
+
     return filtered;
-  }, [purchases, searchTerm, startDate, endDate, missingFilter, existingProductCodesMap, existingSupplierMap]);
+  }, [purchases, searchTerm, startDate, endDate, missingFilter, filterDuplicateBillNo, duplicateBillNos, existingProductCodesMap, existingSupplierMap]);
 
   // Unique bill IDs currently visible in the table
   const uniqueFilteredBillIds = useMemo(() => {
@@ -342,7 +561,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       type: 'danger',
     });
     if (ok) {
-      selectedBillIds.forEach((id) => onDeletePurchase(id));
+      if (onBatchDeletePurchases) {
+        onBatchDeletePurchases(selectedBillIds);
+      } else {
+        selectedBillIds.forEach((id) => onDeletePurchase(id));
+      }
       setSelectedBillIds([]);
     }
   };
@@ -374,6 +597,127 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       totalAmount,
     };
   }, [flattenedPurchaseItems]);
+
+  // Supplier dropdown options for Danh sách phiếu nhập
+  const receiptSupplierOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    suppliers.forEach((s) => {
+      const code = (s.code || '').trim();
+      if (code) map.set(code, s.name || code);
+    });
+    purchases.forEach((b) => {
+      const code = (b.supplierCode || '').trim();
+      if (code && !map.has(code)) {
+        map.set(code, b.supplierName || code);
+      }
+    });
+    return Array.from(map.entries())
+      .map(([code, name]) => ({ code, name }))
+      .sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }));
+  }, [suppliers, purchases]);
+
+  // Filtered and sorted receipt bills for Danh sách phiếu nhập
+  const filteredReceipts = useMemo(() => {
+    let list = [...purchases];
+
+    if (receiptStartDate || receiptEndDate) {
+      list = list.filter(
+        (b) => (!receiptStartDate || b.purchaseDate >= receiptStartDate) && (!receiptEndDate || b.purchaseDate <= receiptEndDate)
+      );
+    }
+
+    if (receiptSupplierFilter !== 'all') {
+      list = list.filter((b) => (b.supplierCode || '').trim() === receiptSupplierFilter);
+    }
+
+    if (receiptFilterDuplicate) {
+      list = list.filter((b) => b.billNo && duplicateBillNos.has(b.billNo.trim().toUpperCase()));
+    }
+
+    if (receiptSearchTerm.trim()) {
+      const q = receiptSearchTerm.toLowerCase();
+      list = list.filter(
+        (b) =>
+          (b.billNo || '').toLowerCase().includes(q) ||
+          (b.supplierName || '').toLowerCase().includes(q) ||
+          (b.supplierCode || '').toLowerCase().includes(q) ||
+          (b.supplierTaxCode || '').toLowerCase().includes(q)
+      );
+    }
+
+    const dir = receiptSortDirection === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      if (receiptSortField === 'billNo') {
+        const cmp = (a.billNo || '').localeCompare(b.billNo || '', 'vi', { numeric: true });
+        return cmp !== 0 ? cmp * dir : (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+      }
+      if (receiptSortField === 'supplierCode') {
+        const cmp = (a.supplierCode || '').localeCompare(b.supplierCode || '', 'vi', { numeric: true });
+        return cmp !== 0 ? cmp * dir : (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+      }
+      const dateCmp = (a.purchaseDate || '').localeCompare(b.purchaseDate || '');
+      if (dateCmp !== 0) return dateCmp * dir;
+      return (a.createdAt || '').localeCompare(b.createdAt || '') * dir;
+    });
+
+    return list;
+  }, [
+    purchases,
+    receiptStartDate,
+    receiptEndDate,
+    receiptSupplierFilter,
+    receiptFilterDuplicate,
+    receiptSearchTerm,
+    receiptSortField,
+    receiptSortDirection,
+    duplicateBillNos,
+  ]);
+
+  const receiptTotals = useMemo(() => {
+    return filteredReceipts.reduce(
+      (acc, b) => {
+        acc.subtotal += b.subtotal || 0;
+        acc.totalVat += b.totalVat || 0;
+        acc.totalAmount += b.totalAmount || 0;
+        return acc;
+      },
+      { subtotal: 0, totalVat: 0, totalAmount: 0 }
+    );
+  }, [filteredReceipts]);
+
+  const handleToggleSelectAllReceipts = () => {
+    if (!isAdmin) return;
+    if (filteredReceipts.length > 0 && selectedReceiptIds.length === filteredReceipts.length) {
+      setSelectedReceiptIds([]);
+    } else {
+      setSelectedReceiptIds(filteredReceipts.map((b) => b.id));
+    }
+  };
+
+  const handleToggleSelectReceipt = (billId: string) => {
+    if (!isAdmin) return;
+    setSelectedReceiptIds((prev) =>
+      prev.includes(billId) ? prev.filter((id) => id !== billId) : [...prev, billId]
+    );
+  };
+
+  const handleBatchDeleteReceipts = async () => {
+    if (!isAdmin || selectedReceiptIds.length === 0) return;
+    const ok = await confirm({
+      title: 'Xác nhận xóa phiếu nhập kho đã chọn',
+      message: `Bạn có chắc chắn muốn xóa vĩnh viễn ${selectedReceiptIds.length} phiếu nhập kho đã chọn không? Thao tác này sẽ cập nhật lại tồn kho và công nợ nhà cung cấp!`,
+      confirmText: 'Xác nhận xóa',
+      type: 'danger',
+    });
+    if (ok) {
+      if (onBatchDeletePurchases) {
+        onBatchDeletePurchases(selectedReceiptIds);
+      } else {
+        selectedReceiptIds.forEach((id) => onDeletePurchase(id));
+      }
+      setSelectedReceiptIds([]);
+    }
+  };
 
   // Filtered suppliers with duplicate tax filtering & sorting
   const [supplierFilterDuplicateTax, setSupplierFilterDuplicateTax] = useState(false);
@@ -888,11 +1232,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           <div className="flex items-center gap-2">
             {!isEnterprise && <Package className="w-6 h-6 text-teal-600" />}
             <h1 className={isEnterprise ? 'text-lg sm:text-xl font-bold text-[#0F172A] tracking-tight' : 'text-xl sm:text-2xl font-black text-slate-900 tracking-tight'}>
-              Quản lý Kho hàng & Nhập kho
+              Quản lý Nhập hàng (Đầu vào)
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Quản lý phiếu nhập chi tiết, giá nhập chuẩn xác đến 10 số thập phân, SL lũy kế và nhà cung cấp
+            Quản lý danh sách phiếu nhập, chi tiết nhập hàng đầu vào, giá nhập chuẩn xác đến 10 số thập phân và nhà cung cấp
           </p>
         </div>
 
@@ -919,6 +1263,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setActiveSubTab('receipts')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                activeSubTab === 'receipts'
+                  ? 'bg-[#0F766E] text-white border-2 border-[#115E59] font-bold shadow-xs'
+                  : 'bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 border border-teal-300 font-semibold'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span>Danh sách phiếu nhập</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveSubTab('purchases')}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
                 activeSubTab === 'purchases'
@@ -927,7 +1283,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               }`}
             >
               <Layers className="w-4 h-4 shrink-0" />
-              <span>Bảng Quản lý Nhập hàng</span>
+              <span>Chi tiết nhập hàng (Đầu vào)</span>
             </button>
             <button
               type="button"
@@ -947,6 +1303,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs">
           <button
             type="button"
+            onClick={() => setActiveSubTab('receipts')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'receipts'
+                ? 'bg-[#0F766E] text-white border-2 border-[#115E59] font-bold shadow-xs'
+                : 'bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 border border-teal-300 font-semibold'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 shrink-0" />
+            <span>Danh sách phiếu nhập</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveSubTab('purchases')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
               activeSubTab === 'purchases'
@@ -955,7 +1323,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             }`}
           >
             <Layers className="w-4 h-4 shrink-0" />
-            <span>Bảng Quản lý Nhập hàng</span>
+            <span>Chi tiết nhập hàng (Đầu vào)</span>
           </button>
           <button
             type="button"
@@ -972,7 +1340,390 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         </div>
       )}
 
-      {activeSubTab === 'purchases' ? (
+      {activeSubTab === 'receipts' ? (
+        <div className="space-y-4">
+          {/* Toolbar for Danh sách phiếu nhập */}
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
+            {/* Row 1: Search Input + Actions */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="text"
+                  placeholder="Tìm kiếm phiếu nhập (Mã phiếu, MST, Mã ĐVCC, Tên ĐVCC)..."
+                  value={receiptSearchTerm}
+                  onChange={(e) => setReceiptSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-9 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-teal-500"
+                />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                {receiptSearchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setReceiptSearchTerm('')}
+                    className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    title="Xóa từ khóa tìm kiếm"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isAdmin && selectedReceiptIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBatchDeleteReceipts}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer"
+                    title="Xóa các phiếu nhập kho đã chọn (Admin)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xóa các phiếu đã chọn ({selectedReceiptIds.length})</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => exportPurchasesToExcel(filteredReceipts)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Kết xuất Excel</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Từ ngày - Đến ngày & Thời gian */}
+            <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100">
+              <div className="w-full sm:w-auto bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs min-w-0">
+                <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Calendar className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Từ ngày:</span>
+                    <input
+                      type="date"
+                      value={receiptStartDate}
+                      onChange={(e) => {
+                        setReceiptStartDate(e.target.value);
+                        setReceiptDatePreset('custom');
+                      }}
+                      className="w-full sm:w-auto min-w-0 bg-white px-2 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-hidden cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Đến ngày:</span>
+                    <input
+                      type="date"
+                      value={receiptEndDate}
+                      onChange={(e) => {
+                        setReceiptEndDate(e.target.value);
+                        setReceiptDatePreset('custom');
+                      }}
+                      className="w-full sm:w-auto min-w-0 bg-white px-2 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-hidden cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Time Presets */}
+              <div className="flex flex-wrap items-center gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200">
+                {(
+                  [
+                    { id: 'all', label: 'Tất cả' },
+                    { id: 'today', label: 'Hôm nay' },
+                    { id: 'yesterday', label: 'Hôm qua' },
+                    { id: '7days', label: '7 ngày qua' },
+                    { id: '30days', label: '30 ngày qua' },
+                    { id: 'this_month', label: 'Tháng này' },
+                    { id: 'last_month', label: 'Tháng trước' },
+                    { id: 'this_year', label: 'Năm nay' },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleApplyReceiptDatePreset(p.id)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      receiptDatePreset === p.id
+                        ? 'bg-teal-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Row 3: Supplier Filter + Sort Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
+                  <Building2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                  <span className="font-semibold text-slate-600 whitespace-nowrap">Mã Đơn vị cung cấp:</span>
+                  <select
+                    value={receiptSupplierFilter}
+                    onChange={(e) => setReceiptSupplierFilter(e.target.value)}
+                    className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 max-w-[260px] cursor-pointer focus:outline-hidden"
+                  >
+                    <option value="all">Tất cả ĐVCC ({receiptSupplierOptions.length})</option>
+                    {receiptSupplierOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code} - {opt.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
+                  <span className="font-semibold text-slate-600 whitespace-nowrap">Sắp xếp:</span>
+                  <select
+                    value={receiptSortField}
+                    onChange={(e) => setReceiptSortField(e.target.value as 'billNo' | 'purchaseDate' | 'supplierCode')}
+                    className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 cursor-pointer focus:outline-hidden"
+                  >
+                    <option value="purchaseDate">Ngày tháng</option>
+                    <option value="billNo">Mã phiếu</option>
+                    <option value="supplierCode">Mã Đơn vị cung cấp</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-teal-700 font-bold cursor-pointer"
+                    title="Đổi chiều sắp xếp"
+                  >
+                    {receiptSortDirection === 'asc' ? (
+                      <>
+                        <ArrowUp className="w-3.5 h-3.5" />
+                        <span>Tăng</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowDown className="w-3.5 h-3.5" />
+                        <span>Giảm</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {hasActiveReceiptFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetReceiptFilter}
+                  className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-800 font-semibold cursor-pointer px-2.5 py-1.5 hover:bg-rose-50 rounded-lg transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Đặt lại bộ lọc</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Duplicate Mã phiếu Alert Banner */}
+          {duplicateBillNos.size > 0 && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  <strong>Cảnh báo trùng mã phiếu:</strong> Phát hiện <strong>{duplicateBillNos.size}</strong> mã phiếu bị trùng giữa <strong>{duplicateBillCount}</strong> phiếu nhập kho (các phiếu trùng được đánh dấu nổi bật bên dưới).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptFilterDuplicate(!receiptFilterDuplicate)}
+                className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                {receiptFilterDuplicate ? 'Xem tất cả phiếu' : 'Lọc chỉ xem phiếu trùng mã'}
+              </button>
+            </div>
+          )}
+
+          {/* Receipts Summary Table */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto max-h-[70vh] overflow-y-auto">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead className="sticky top-0 z-20 bg-slate-100 text-slate-800 uppercase font-bold text-xs tracking-wide border-b border-slate-200 shadow-xs">
+                  <tr>
+                    {isAdmin && (
+                      <th className="p-2.5 w-10 text-center border-r border-slate-200">
+                        <button
+                          type="button"
+                          onClick={handleToggleSelectAllReceipts}
+                          className="cursor-pointer inline-flex items-center justify-center"
+                          title="Chọn tất cả phiếu để xóa"
+                        >
+                          {filteredReceipts.length > 0 && selectedReceiptIds.length === filteredReceipts.length ? (
+                            <CheckSquare className="w-4 h-4 text-teal-700" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+                    )}
+                    <th className="p-2.5 w-12 text-center">STT</th>
+                    <th
+                      onClick={() => handleSortReceipts('billNo')}
+                      className="p-2.5 text-left cursor-pointer select-none hover:bg-slate-200/80 transition-colors"
+                      title="Bấm để sắp xếp theo Mã phiếu"
+                    >
+                      <div className="inline-flex items-center gap-1">
+                        <span>Mã phiếu</span>
+                        {receiptSortField === 'billNo' ? (
+                          receiptSortDirection === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-teal-700" /> : <ArrowDown className="w-3.5 h-3.5 text-teal-700" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        )}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSortReceipts('purchaseDate')}
+                      className="p-2.5 text-left cursor-pointer select-none hover:bg-slate-200/80 transition-colors"
+                      title="Bấm để sắp xếp theo Ngày nhập"
+                    >
+                      <div className="inline-flex items-center gap-1">
+                        <span>Ngày nhập</span>
+                        {receiptSortField === 'purchaseDate' ? (
+                          receiptSortDirection === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-teal-700" /> : <ArrowDown className="w-3.5 h-3.5 text-teal-700" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        )}
+                      </div>
+                    </th>
+                    <th className="p-2.5 text-left">MST</th>
+                    <th
+                      onClick={() => handleSortReceipts('supplierCode')}
+                      className="p-2.5 text-left cursor-pointer select-none hover:bg-slate-200/80 transition-colors"
+                      title="Bấm để sắp xếp theo Mã Đơn vị cung cấp"
+                    >
+                      <div className="inline-flex items-center gap-1">
+                        <span>Mã Đơn vị cung cấp</span>
+                        {receiptSortField === 'supplierCode' ? (
+                          receiptSortDirection === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-teal-700" /> : <ArrowDown className="w-3.5 h-3.5 text-teal-700" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        )}
+                      </div>
+                    </th>
+                    <th className="p-2.5 min-w-44 text-left">Tên đơn vị Cung cấp</th>
+                    <th className="p-2.5 text-right bg-teal-100/90 text-teal-950">Tổng tiền thanh toán</th>
+                    <th className="p-2.5 text-right bg-amber-100/80 text-amber-950">Thuế GTGT</th>
+                    <th className="p-2.5 text-right bg-slate-200/70 text-slate-900">Giá trị trước thuế</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredReceipts.length === 0 ? (
+                    <tr>
+                      <td colSpan={isAdmin ? 10 : 9} className="p-12 text-center text-slate-400">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <ClipboardList className="w-8 h-8 text-slate-300" />
+                          <p className="font-semibold text-slate-600">
+                            {hasActiveReceiptFilter
+                              ? 'Không tìm thấy phiếu nhập kho nào phù hợp với bộ lọc hiện tại.'
+                              : 'Chưa có phiếu nhập kho nào.'}
+                          </p>
+                          {hasActiveReceiptFilter && (
+                            <button
+                              type="button"
+                              onClick={handleResetReceiptFilter}
+                              className="text-xs text-teal-600 hover:text-teal-800 underline font-semibold mt-1 cursor-pointer"
+                            >
+                              Xóa bộ lọc để xem toàn bộ {purchases.length} phiếu nhập
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredReceipts.map((bill, idx) => {
+                      const isDupBillNo = Boolean(bill.billNo && duplicateBillNos.has(bill.billNo.trim().toUpperCase()));
+                      return (
+                        <tr
+                          key={bill.id}
+                          className={`transition-colors ${
+                            isDupBillNo
+                              ? 'bg-rose-50/70 hover:bg-rose-100/70'
+                              : 'hover:bg-teal-50/30 bg-white'
+                          }`}
+                        >
+                          {isAdmin && (
+                            <td className="p-2.5 text-center border-r border-slate-100">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSelectReceipt(bill.id)}
+                                className="cursor-pointer text-slate-500 hover:text-teal-600 inline-flex items-center justify-center"
+                                title="Chọn phiếu này"
+                              >
+                                {selectedReceiptIds.includes(bill.id) ? (
+                                  <CheckSquare className="w-4 h-4 text-teal-600" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-slate-400" />
+                                )}
+                              </button>
+                            </td>
+                          )}
+                          <td className="p-2.5 text-center text-slate-400 font-mono">{idx + 1}</td>
+                          <td className="p-2.5 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setViewingBill(bill)}
+                                className="inline-flex items-center gap-1 font-mono font-bold text-teal-700 hover:text-teal-950 hover:underline cursor-pointer"
+                                title="Bấm để xem chi tiết phiếu nhập kho"
+                              >
+                                <Eye className="w-3.5 h-3.5 shrink-0" />
+                                <span>{bill.billNo}</span>
+                              </button>
+                              {isDupBillNo && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded font-bold bg-rose-600 text-white"
+                                  title="Mã phiếu này đang bị trùng với một phiếu nhập khác"
+                                >
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Trùng mã phiếu
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-2.5 text-slate-700 whitespace-nowrap">{formatDate(bill.purchaseDate)}</td>
+                          <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">{bill.supplierTaxCode || '—'}</td>
+                          <td className="p-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">{bill.supplierCode || '—'}</td>
+                          <td className="p-2.5 font-medium text-slate-900 min-w-44">{bill.supplierName || '—'}</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-teal-900 bg-teal-50/40 whitespace-nowrap">
+                            {formatCurrency(bill.totalAmount || 0)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-semibold text-amber-900 bg-amber-50/35 whitespace-nowrap">
+                            {formatCurrency(bill.totalVat || 0)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-semibold text-slate-800 bg-slate-50/50 whitespace-nowrap">
+                            {formatCurrency(bill.subtotal || 0)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {filteredReceipts.length > 0 && (
+                  <tfoot className="sticky bottom-0 z-10 bg-slate-100 border-t-2 border-slate-300 text-xs font-bold text-slate-900">
+                    <tr>
+                      <td colSpan={isAdmin ? 7 : 6} className="p-2.5 text-right uppercase tracking-wide text-slate-700">
+                        Tổng cộng ({filteredReceipts.length} phiếu):
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-teal-950 bg-teal-100/80 whitespace-nowrap">
+                        {formatCurrency(receiptTotals.totalAmount)}
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-amber-950 bg-amber-100/70 whitespace-nowrap">
+                        {formatCurrency(receiptTotals.totalVat)}
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-slate-900 bg-slate-200/70 whitespace-nowrap">
+                        {formatCurrency(receiptTotals.subtotal)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : activeSubTab === 'purchases' ? (
         <div className="space-y-4">
           {/* Toolbar */}
           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
@@ -1040,6 +1791,16 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 >
                   Tải mẫu Excel
                 </button>
+
+                <ColumnVisibilityMenu
+                  columns={PURCHASE_DETAIL_COLUMNS}
+                  visibleKeys={new Set(visibleDetailColumns)}
+                  onToggleColumn={handleToggleDetailColumn}
+                  onShowAll={handleShowAllDetailColumns}
+                  onResetDefault={handleShowAllDetailColumns}
+                  isEnterprise={isEnterprise}
+                  align="right"
+                />
               </div>
             </div>
 
@@ -1214,6 +1975,25 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </div>
           )}
 
+          {/* Duplicate Mã phiếu Alert Banner in Chi tiết nhập hàng */}
+          {duplicateBillNos.size > 0 && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  <strong>Cảnh báo trùng mã phiếu:</strong> Phát hiện <strong>{duplicateBillNos.size}</strong> mã phiếu bị trùng giữa <strong>{duplicateBillCount}</strong> phiếu nhập kho (đã đánh dấu màu đỏ nổi bật bên dưới).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilterDuplicateBillNo(!filterDuplicateBillNo)}
+                className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                {filterDuplicateBillNo ? 'Xem tất cả phiếu' : 'Lọc chỉ xem phiếu trùng mã'}
+              </button>
+            </div>
+          )}
+
           {/* Accounting Rule Notice */}
           <div className="p-3 bg-teal-50/70 border border-teal-200 rounded-xl text-xs text-teal-900 flex items-start gap-2">
             <Info className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
@@ -1225,8 +2005,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           {/* Full Detailed Purchase Table meeting user specification */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="overflow-x-auto max-h-[72vh] overflow-y-auto">
-              <table className="w-full text-xs text-left border-collapse min-w-[1500px]">
-                <thead className="sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] tracking-wider shadow-xs">
+              <table className="w-full text-xs text-left border-collapse min-w-[1400px]">
+                <thead className="sticky top-0 z-20 bg-slate-100 text-slate-800 uppercase font-bold text-xs tracking-wide border-b border-slate-200 shadow-xs">
                   <tr>
                     <th className="p-2.5 w-10 text-center border-r border-slate-200">
                       <button
@@ -1244,34 +2024,44 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     </th>
                     <th className="p-2.5 w-10 text-left">STT</th>
                     <th className="p-2.5 text-left">Mã phiếu (Bill No)</th>
-                    <th className="p-2.5 text-left">Ngày nhập</th>
-                    <th className="p-2.5 text-left">MST</th>
-                    <th className="p-2.5 text-left">Đơn vị CC</th>
-                    <th className="p-2.5 min-w-36 text-left">Tên Đơn vị CC</th>
-                    <th className="p-2.5 font-mono text-left">Mã HH</th>
-                    <th className="p-2.5 min-w-40 text-left">Tên Hàng Hóa</th>
-                    <th className="p-2.5 text-left">ĐVT_Mua</th>
-                    <th className="p-2.5 text-left">Số lượng</th>
-                    <th className="p-2.5 text-left min-w-32 bg-amber-50">Đơn giá nhập (10 số TP)</th>
-                    <th className="p-2.5 text-left">Thành tiền</th>
-                    <th className="p-2.5 text-left">Thuế %</th>
-                    <th className="p-2.5 text-left">Tiền thuế GTGT</th>
-                    <th className="p-2.5 text-left">Thành tiền tổng Bill</th>
-                    <th className="p-2.5 text-left">Tổng thuế GTGT</th>
-                    <th className="p-2.5 text-left font-bold text-teal-900">TT thanh toán</th>
-                    <th className="p-2.5 text-left font-bold bg-blue-50 text-blue-900">SL nhập lũy kế</th>
-                    <th className="p-2.5 text-left w-16">Thao tác</th>
+                    {isDetailColVisible('purchaseDate') && <th className="p-2.5 text-left">Ngày nhập</th>}
+                    {isDetailColVisible('supplierTaxCode') && <th className="p-2.5 text-left">MST</th>}
+                    {isDetailColVisible('supplierCode') && <th className="p-2.5 text-left">Đơn vị CC</th>}
+                    {isDetailColVisible('supplierName') && <th className="p-2.5 min-w-36 text-left">Tên Đơn vị CC</th>}
+                    {isDetailColVisible('productCode') && <th className="p-2.5 font-mono text-left">Mã HH</th>}
+                    {isDetailColVisible('productName') && <th className="p-2.5 min-w-40 text-left">Tên Hàng Hóa</th>}
+                    {isDetailColVisible('purchaseUnit') && <th className="p-2.5 text-left">ĐVT_Mua</th>}
+                    {isDetailColVisible('quantity') && <th className="p-2.5 text-right">Số lượng</th>}
+                    {isDetailColVisible('unitPrice') && (
+                      <th className="p-2.5 text-right min-w-32 bg-amber-100/80 text-amber-950">Đơn giá nhập (10 số TP)</th>
+                    )}
+                    {isDetailColVisible('amount') && <th className="p-2.5 text-right">Thành tiền</th>}
+                    {isDetailColVisible('vatRate') && <th className="p-2.5 text-center">Thuế %</th>}
+                    {isDetailColVisible('vatAmount') && <th className="p-2.5 text-right">Tiền thuế GTGT</th>}
+                    {isDetailColVisible('billSubtotal') && (
+                      <th className="p-2.5 text-right bg-slate-200/70 text-slate-900">Thành tiền tổng Bill</th>
+                    )}
+                    {isDetailColVisible('billTotalVat') && (
+                      <th className="p-2.5 text-right bg-amber-100/70 text-amber-950">Tổng thuế GTGT</th>
+                    )}
+                    {isDetailColVisible('billTotalAmount') && (
+                      <th className="p-2.5 text-right font-bold bg-teal-100/90 text-teal-950">TT thanh toán</th>
+                    )}
+                    {isDetailColVisible('cumulativeQuantity') && (
+                      <th className="p-2.5 text-right font-bold bg-blue-100/80 text-blue-950">SL nhập lũy kế</th>
+                    )}
+                    <th className="p-2.5 text-center w-16">Thao tác</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 text-xs">
                   {flattenedPurchaseItems.length === 0 ? (
                     <tr>
-                      <td colSpan={20} className="p-12 text-center text-slate-400">
+                      <td colSpan={visibleDetailColCount} className="p-12 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Package className="w-8 h-8 text-slate-300" />
                           <p className="font-semibold text-slate-600">
                             {hasActivePurchasesFilter
-                              ? 'Không tìm thấy phiếu nhập nào phù hợp với điều kiện tìm kiếm hoặc bộ lọc mã hàng / đơn vị cung cấp.'
+                              ? 'Không tìm thấy phiếu nhập nào phù hợp với điều kiện tìm kiếm hoặc bộ lọc hiện tại.'
                               : 'Chưa có dữ liệu nhập hàng. Bấm "LẬP PHIẾU NHẬP HÀNG" để tạo mới.'}
                           </p>
                           {hasActivePurchasesFilter && (
@@ -1301,11 +2091,14 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                       const billHasMissingSupplier = isBillMissingSupplier(row.rawBill);
                       const isSupplierUncataloged = billHasMissingSupplier;
 
+                      // Duplicate Mã phiếu check
+                      const isDuplicateBillNo = Boolean(row.billNo && duplicateBillNos.has(row.billNo.trim().toUpperCase()));
+
                       return (
                         <tr
                           key={`${row.billId}-${row.itemId}-${idx}`}
                           className={`hover:bg-teal-50/30 transition-colors ${billBorderClass} ${
-                            isUncatalogedProduct
+                            isUncatalogedProduct || isDuplicateBillNo
                               ? 'bg-rose-50/40 hover:bg-rose-50/70'
                               : isSupplierUncataloged
                               ? 'bg-amber-50/30 hover:bg-amber-50/60'
@@ -1343,15 +2136,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setEditingBill(row.rawBill);
-                                    setIsPurchaseModalOpen(true);
-                                  }}
+                                  onClick={() => setViewingBill(row.rawBill)}
                                   className="hover:underline hover:text-teal-950 text-left cursor-pointer"
-                                  title="Bấm để xem/sửa phiếu nhập"
+                                  title="Bấm để xem phiếu nhập kho"
                                 >
                                   {row.billNo}
                                 </button>
+                                {isDuplicateBillNo && (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-bold bg-rose-600 text-white shadow-xs"
+                                    title="Mã phiếu này đang bị trùng với phiếu nhập khác!"
+                                  >
+                                    <AlertTriangle className="w-3 h-3" />
+                                    Trùng mã phiếu
+                                  </span>
+                                )}
                                 {billHasMissingProduct && (
                                   <span
                                     className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-black bg-rose-600 text-white shadow-xs animate-pulse"
@@ -1381,129 +2180,161 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                             )}
                           </td>
 
-                          {/* 2. Ngày nhập - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 text-slate-600 whitespace-nowrap">
-                            {isFirstRowOfBill ? formatDate(row.purchaseDate) : <span className="text-slate-300 select-none">—</span>}
-                          </td>
+                          {/* 2. Ngày nhập */}
+                          {isDetailColVisible('purchaseDate') && (
+                            <td className="p-2.5 text-slate-600 whitespace-nowrap">
+                              {isFirstRowOfBill ? formatDate(row.purchaseDate) : <span className="text-slate-300 select-none">—</span>}
+                            </td>
+                          )}
 
-                          {/* 3. MST - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">
-                            {isFirstRowOfBill ? (row.supplierTaxCode || '—') : <span className="text-slate-300 select-none">—</span>}
-                          </td>
+                          {/* 3. MST */}
+                          {isDetailColVisible('supplierTaxCode') && (
+                            <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">
+                              {isFirstRowOfBill ? (row.supplierTaxCode || '—') : <span className="text-slate-300 select-none">—</span>}
+                            </td>
+                          )}
 
-                          {/* 4. Đơn vị CC - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">
-                            {isFirstRowOfBill ? (
-                              isSupplierUncataloged ? (
-                                <div className="flex flex-col gap-0.5">
-                                  <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded text-xs w-fit">
-                                    <Building2 className="w-3 h-3 text-amber-600 shrink-0" />
-                                    {row.supplierCode || '(Trống mã ĐVCC)'}
+                          {/* 4. Đơn vị CC */}
+                          {isDetailColVisible('supplierCode') && (
+                            <td className="p-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                              {isFirstRowOfBill ? (
+                                isSupplierUncataloged ? (
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded text-xs w-fit">
+                                      <Building2 className="w-3 h-3 text-amber-600 shrink-0" />
+                                      {row.supplierCode || '(Trống mã ĐVCC)'}
+                                    </span>
+                                    <span className="text-[10px] text-amber-700 font-bold">
+                                      Chưa có trong DM NCC
+                                    </span>
+                                  </div>
+                                ) : (
+                                  row.supplierCode || '—'
+                                )
+                              ) : (
+                                <span className="text-slate-300 select-none">—</span>
+                              )}
+                            </td>
+                          )}
+
+                          {/* 5. Tên Đơn vị CC */}
+                          {isDetailColVisible('supplierName') && (
+                            <td className="p-2.5 font-medium text-slate-900 min-w-36">
+                              {isFirstRowOfBill ? (
+                                isSupplierUncataloged ? (
+                                  <span className="font-bold text-amber-950">
+                                    {row.supplierName || '(Chưa có tên ĐVCC)'}
                                   </span>
-                                  <span className="text-[10px] text-amber-700 font-bold">
-                                    Chưa có trong DM NCC
+                                ) : (
+                                  row.supplierName
+                                )
+                              ) : (
+                                <span className="text-slate-300 italic select-none">〃</span>
+                              )}
+                            </td>
+                          )}
+
+                          {/* 6. Mã HH */}
+                          {isDetailColVisible('productCode') && (
+                            <td className="p-2.5 font-mono font-semibold whitespace-nowrap">
+                              {isUncatalogedProduct ? (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="inline-flex items-center gap-1 font-mono font-black text-rose-700 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded text-xs w-fit">
+                                    <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
+                                    {row.productCode || '(Trống mã HH)'}
+                                  </span>
+                                  <span className="text-[10px] text-rose-600 font-bold">
+                                    {isItemEmptyProduct ? 'Trống mã hàng' : 'Chưa có trong DM'}
                                   </span>
                                 </div>
                               ) : (
-                                row.supplierCode || '—'
-                              )
-                            ) : (
-                              <span className="text-slate-300 select-none">—</span>
-                            )}
-                          </td>
-
-                          {/* 5. Tên Đơn vị CC - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 font-medium text-slate-900 min-w-36">
-                            {isFirstRowOfBill ? (
-                              isSupplierUncataloged ? (
-                                <span className="font-bold text-amber-950">
-                                  {row.supplierName || '(Chưa có tên ĐVCC)'}
-                                </span>
-                              ) : (
-                                row.supplierName
-                              )
-                            ) : (
-                              <span className="text-slate-300 italic select-none">〃</span>
-                            )}
-                          </td>
-
-                          {/* 6. Mã HH */}
-                          <td className="p-2.5 font-mono font-semibold whitespace-nowrap">
-                            {isUncatalogedProduct ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="inline-flex items-center gap-1 font-mono font-black text-rose-700 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded text-xs w-fit">
-                                  <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
-                                  {row.productCode || '(Trống mã HH)'}
-                                </span>
-                                <span className="text-[10px] text-rose-600 font-bold">
-                                  {isItemEmptyProduct ? 'Trống mã hàng' : 'Chưa có trong DM'}
-                                </span>
-                              </div>
-                            ) : (
-                              <span className="text-slate-700">{row.productCode}</span>
-                            )}
-                          </td>
+                                <span className="text-slate-700">{row.productCode}</span>
+                              )}
+                            </td>
+                          )}
 
                           {/* 7. Tên Hàng Hóa */}
-                          <td className="p-2.5 font-semibold text-slate-900 min-w-40">
-                            {row.productName}
-                          </td>
+                          {isDetailColVisible('productName') && (
+                            <td className="p-2.5 font-semibold text-slate-900 min-w-40">
+                              {row.productName}
+                            </td>
+                          )}
 
                           {/* 8. ĐVT_Mua */}
-                          <td className="p-2.5 text-center text-slate-600">
-                            {row.purchaseUnit}
-                          </td>
+                          {isDetailColVisible('purchaseUnit') && (
+                            <td className="p-2.5 text-center text-slate-600">
+                              {row.purchaseUnit}
+                            </td>
+                          )}
 
                           {/* 9. Số lượng */}
-                          <td className="p-2.5 text-right font-bold text-slate-900">
-                            {formatNumber(row.quantity)}
-                          </td>
+                          {isDetailColVisible('quantity') && (
+                            <td className="p-2.5 text-right font-bold text-slate-900">
+                              {formatNumber(row.quantity)}
+                            </td>
+                          )}
 
                           {/* 10. Đơn giá nhập (10 số TP) */}
-                          <td className="p-2.5 text-right bg-amber-50 font-mono font-bold text-amber-900 whitespace-nowrap">
-                            {formatPrecise(row.unitPrice, purchaseDecimals)}
-                          </td>
+                          {isDetailColVisible('unitPrice') && (
+                            <td className="p-2.5 text-right bg-amber-50/60 font-mono font-bold text-amber-900 whitespace-nowrap">
+                              {formatPrecise(row.unitPrice, purchaseDecimals)}
+                            </td>
+                          )}
 
                           {/* 11. Thành tiền */}
-                          <td className="p-2.5 text-right font-medium text-slate-800 whitespace-nowrap">
-                            {formatCurrency(row.amount)}
-                          </td>
+                          {isDetailColVisible('amount') && (
+                            <td className="p-2.5 text-right font-medium text-slate-800 whitespace-nowrap">
+                              {formatCurrency(row.amount)}
+                            </td>
+                          )}
 
                           {/* 12. Thuế % */}
-                          <td className="p-2.5 text-center text-slate-600">
-                            {row.vatRate}%
-                          </td>
+                          {isDetailColVisible('vatRate') && (
+                            <td className="p-2.5 text-center text-slate-600">
+                              {row.vatRate}%
+                            </td>
+                          )}
 
                           {/* 13. Tiền thuế GTGT */}
-                          <td className="p-2.5 text-right text-slate-600 whitespace-nowrap">
-                            {formatCurrency(row.vatAmount)}
-                          </td>
+                          {isDetailColVisible('vatAmount') && (
+                            <td className="p-2.5 text-right text-slate-600 whitespace-nowrap">
+                              {formatCurrency(row.vatAmount)}
+                            </td>
+                          )}
 
-                          {/* 14. Thành tiền tổng Bill - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 text-right text-slate-700 whitespace-nowrap font-mono">
-                            {isFirstRowOfBill ? formatCurrency(row.billSubtotal) : <span className="text-slate-200 select-none">—</span>}
-                          </td>
+                          {/* 14. Thành tiền tổng Bill */}
+                          {isDetailColVisible('billSubtotal') && (
+                            <td className="p-2.5 text-right text-slate-800 bg-slate-50/50 whitespace-nowrap font-mono font-semibold">
+                              {isFirstRowOfBill ? formatCurrency(row.billSubtotal) : <span className="text-slate-200 select-none">—</span>}
+                            </td>
+                          )}
 
-                          {/* 15. Tổng thuế GTGT - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 text-right text-slate-700 whitespace-nowrap font-mono">
-                            {isFirstRowOfBill ? formatCurrency(row.billTotalVat) : <span className="text-slate-200 select-none">—</span>}
-                          </td>
+                          {/* 15. Tổng thuế GTGT */}
+                          {isDetailColVisible('billTotalVat') && (
+                            <td className="p-2.5 text-right text-amber-900 bg-amber-50/35 whitespace-nowrap font-mono font-semibold">
+                              {isFirstRowOfBill ? formatCurrency(row.billTotalVat) : <span className="text-slate-200 select-none">—</span>}
+                            </td>
+                          )}
 
-                          {/* 16. TT thanh toán - chỉ hiện tại dòng đầu tiên của phiếu */}
-                          <td className="p-2.5 text-right font-bold whitespace-nowrap font-mono">
-                            {isFirstRowOfBill ? (
-                              <span className="text-teal-900 bg-teal-50 px-2 py-0.5 rounded border border-teal-200/60 inline-block font-black">
-                                {formatCurrency(row.billTotalAmount)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-200 select-none">—</span>
-                            )}
-                          </td>
+                          {/* 16. TT thanh toán */}
+                          {isDetailColVisible('billTotalAmount') && (
+                            <td className="p-2.5 text-right font-bold bg-teal-50/45 whitespace-nowrap font-mono">
+                              {isFirstRowOfBill ? (
+                                <span className="text-teal-900 font-bold">
+                                  {formatCurrency(row.billTotalAmount)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-200 select-none">—</span>
+                              )}
+                            </td>
+                          )}
 
                           {/* 17. SL nhập lũy kế */}
-                          <td className="p-2.5 text-right bg-blue-50 font-black text-blue-800 whitespace-nowrap">
-                            {formatNumber(row.cumulativeQuantity)}
-                          </td>
+                          {isDetailColVisible('cumulativeQuantity') && (
+                            <td className="p-2.5 text-right bg-blue-50/60 font-bold text-blue-900 whitespace-nowrap">
+                              {formatNumber(row.cumulativeQuantity)}
+                            </td>
+                          )}
 
                           {/* 18. Thao tác */}
                           <td className="p-2.5 text-center">
@@ -1548,6 +2379,32 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     })
                   )}
                 </tbody>
+                {flattenedPurchaseItems.length > 0 && (
+                  <tfoot className="sticky bottom-0 z-10 bg-slate-100 border-t-2 border-slate-300 text-xs font-bold text-slate-900">
+                    <tr>
+                      <td colSpan={leadingDetailColCount} className="p-2.5 text-right uppercase tracking-wide text-slate-700">
+                        Tổng cộng ({kpiStats.billCount} phiếu):
+                      </td>
+                      {isDetailColVisible('billSubtotal') && (
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900 bg-slate-200/70 whitespace-nowrap">
+                          {formatCurrency(kpiStats.totalSubtotal)}
+                        </td>
+                      )}
+                      {isDetailColVisible('billTotalVat') && (
+                        <td className="p-2.5 text-right font-mono font-bold text-amber-950 bg-amber-100/70 whitespace-nowrap">
+                          {formatCurrency(kpiStats.totalVat)}
+                        </td>
+                      )}
+                      {isDetailColVisible('billTotalAmount') && (
+                        <td className="p-2.5 text-right font-mono font-bold text-teal-950 bg-teal-100/80 whitespace-nowrap">
+                          {formatCurrency(kpiStats.totalAmount)}
+                        </td>
+                      )}
+                      {isDetailColVisible('cumulativeQuantity') && <td className="p-2.5 bg-blue-100/40" />}
+                      <td className="p-2.5" />
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
@@ -1896,6 +2753,23 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           allPurchases={purchases}
           onAddNewProduct={onAddNewProduct}
           onSaveSupplier={onSaveSupplier}
+        />
+      )}
+
+      {/* Purchase Receipt Detail View Modal */}
+      {viewingBill && (
+        <PurchaseDetailModal
+          isOpen={!!viewingBill}
+          onClose={() => setViewingBill(null)}
+          bill={viewingBill}
+          settings={settings}
+          isDuplicateBillNo={Boolean(
+            viewingBill.billNo && duplicateBillNos.has(viewingBill.billNo.trim().toUpperCase())
+          )}
+          onEdit={(bill) => {
+            setEditingBill(bill);
+            setIsPurchaseModalOpen(true);
+          }}
         />
       )}
 

@@ -15,6 +15,7 @@ import {
   AuditLogEntity,
   DeviceSession,
   UiTheme,
+  InitialSheetLoadStatus,
 } from './types';
 import {
   loadData,
@@ -160,7 +161,13 @@ export default function App() {
   const [isReconnectingGoogle, setIsReconnectingGoogle] = useState(false);
   const [isCheckingGoogleConn, setIsCheckingGoogleConn] = useState(false);
   const [googleReconnectError, setGoogleReconnectError] = useState<string | null>(null);
+  const [initialSheetLoadStatus, setInitialSheetLoadStatus] = useState<InitialSheetLoadStatus>('idle');
+  const [initialSheetLoadMessage, setInitialSheetLoadMessage] = useState<string | null>(null);
+  const [loadedSheetDatabaseId, setLoadedSheetDatabaseId] = useState<string | null>(null);
+  const [loadedSpreadsheetId, setLoadedSpreadsheetId] = useState<string | null>(null);
   const immediateSyncRequestedRef = React.useRef(false);
+  const skipNextAutoPushRef = React.useRef(false);
+  const pullRequestIdRef = React.useRef(0);
   const lastDriveCheckRef = React.useRef<number>(0);
   const prevDriveStatusRef = React.useRef<string>(googleConnState.status);
   const wasDriveConnectedRef = React.useRef<boolean>(googleConnState.isConnected);
@@ -168,6 +175,15 @@ export default function App() {
   latestDataRef.current = data;
 
   const hasGoogleToken = googleConnState.isConnected;
+  const needsInitialSheetLoad = !data.isDemo && Boolean(data.spreadsheetId);
+  const isInitialSheetLoadReady =
+    !needsInitialSheetLoad ||
+    (initialSheetLoadStatus === 'loaded' &&
+      loadedSheetDatabaseId === selectedDbId &&
+      loadedSpreadsheetId === data.spreadsheetId);
+  const isPushSyncBlocked = needsInitialSheetLoad && !isInitialSheetLoadReady;
+  const isPushSyncBlockedRef = React.useRef(isPushSyncBlocked);
+  isPushSyncBlockedRef.current = isPushSyncBlocked;
 
   useEffect(() => {
     const unsubFirebase = initAuth();
@@ -289,11 +305,24 @@ export default function App() {
       setGoogleReconnectError(null);
 
       const currentData = latestDataRef.current;
-      if (!currentData.isDemo && currentData.spreadsheetId && autoSyncEnabled) {
+      if (!currentData.isDemo && currentData.spreadsheetId && isPushSyncBlockedRef.current) {
+        // Initial pull was not yet completed: pull from Google Sheets first, NEVER push yet
+        void pullSheetsDataForDatabase(selectedDbId, { isLoginReload: true, loginUser: currentUser }).then(
+          (pulled) => {
+            if (pulled) {
+              setGlobalBanner({
+                type: 'success',
+                message:
+                  '✓ Đã kết nối lại Google Drive và nạp xong dữ liệu từ Google Sheets vào phần mềm!',
+              });
+            }
+          }
+        );
+      } else if (!currentData.isDemo && currentData.spreadsheetId && autoSyncEnabled && !isPushSyncBlockedRef.current) {
         (async () => {
           try {
             const token = await getAccessToken();
-            if (!token) return;
+            if (!token || isPushSyncBlockedRef.current) return;
             setIsAutoSyncing(true);
             const res = await syncDataToGoogleSheets(
               currentData,
@@ -420,6 +449,7 @@ export default function App() {
     let isMounted = true;
     loadDataAsync(selectedDbId).then((fullData) => {
       if (isMounted && fullData) {
+        skipNextAutoPushRef.current = true;
         setData((current) => {
           const mergedDeleted = mergeDeletedOrders(current.deletedOrders, fullData.deletedOrders);
           const filteredFullOrders = filterDeletedOrders(fullData.orders, mergedDeleted);
@@ -465,62 +495,183 @@ export default function App() {
     }
   }, [currentUser, currentTab]);
 
+  // Pull complete dataset from Google Sheets for a database (used on Drive connect, DB switch, and Login reload)
+  const pullSheetsDataForDatabase = useCallback(
+    async (
+      dbId: string,
+      options?: { isLoginReload?: boolean; loginUser?: AppUser; extraData?: AppData }
+    ): Promise<AppData | null> => {
+      const reqId = ++pullRequestIdRef.current;
+      const loaded = options?.extraData || (await loadDataAsync(dbId));
+      const profiles = loadDatabaseProfiles();
+      const profile = profiles.find((p) => p.id === dbId);
+      const targetSpreadsheetId = loaded.spreadsheetId || profile?.spreadsheetId;
+
+      if (loaded.isDemo || !targetSpreadsheetId) {
+        if (reqId === pullRequestIdRef.current) {
+          setInitialSheetLoadStatus('not_needed');
+          setInitialSheetLoadMessage(null);
+          setLoadedSheetDatabaseId(dbId);
+          setLoadedSpreadsheetId(null);
+        }
+        return loaded;
+      }
+
+      if (reqId === pullRequestIdRef.current) {
+        setInitialSheetLoadStatus('loading');
+        setInitialSheetLoadMessage(
+          options?.isLoginReload
+            ? 'Đang nạp lại toàn bộ dữ liệu từ Google Sheets vào phần mềm...'
+            : 'Đang tự động nhận dữ liệu từ Google Sheets...'
+        );
+      }
+
+      try {
+        const token = await getAccessToken();
+        if (!token) {
+          if (reqId === pullRequestIdRef.current) {
+            setInitialSheetLoadStatus('error');
+            setInitialSheetLoadMessage(
+              'Chưa có quyền truy cập Google Drive để nhận dữ liệu từ Google Sheets. Chức năng đẩy dữ liệu lên đang tạm khóa.'
+            );
+          }
+          return null;
+        }
+
+        const freshData = await loadDataFromGoogleSheets(token, targetSpreadsheetId);
+        if (reqId !== pullRequestIdRef.current) {
+          return null;
+        }
+
+        if (!freshData) {
+          setInitialSheetLoadStatus('error');
+          setInitialSheetLoadMessage(
+            'Không thể đọc dữ liệu từ Google Sheets. Chức năng đẩy dữ liệu lên đang tạm khóa để bảo toàn dữ liệu.'
+          );
+          return null;
+        }
+
+        const isBrandNewBlankRemoteSheet =
+          !freshData.lastSyncedAt &&
+          !freshData.settings.taxCode &&
+          freshData.orders.length === 0 &&
+          freshData.products.length === 0 &&
+          freshData.customers.length === 0 &&
+          freshData.purchases.length === 0 &&
+          freshData.users.length <= 1;
+
+        const mergedDeleted = mergeDeletedOrders(loaded.deletedOrders, freshData.deletedOrders);
+        const hasUnpushedDeletes =
+          (loaded.deletedOrders?.length || 0) > 0 &&
+          mergedDeleted.length > (freshData.deletedOrders?.length || 0);
+        if (hasUnpushedDeletes) {
+          immediateSyncRequestedRef.current = true;
+        }
+
+        const reconciledOrders = reconcileRemoteOrdersWithLocal(
+          loaded.orders,
+          freshData.orders,
+          mergedDeleted,
+          loaded.lastSyncedAt
+        );
+
+        const resolvedUsers =
+          isBrandNewBlankRemoteSheet && loaded.users.length > 0
+            ? loaded.users
+            : freshData.users.length > 0
+            ? freshData.users
+            : loaded.users;
+
+        const resolvedSettings =
+          isBrandNewBlankRemoteSheet && loaded.settings.taxCode ? loaded.settings : freshData.settings;
+
+        let mergedAuditLogs = freshData.auditLogs || loaded.auditLogs || [];
+        if (options?.loginUser && loaded.auditLogs && loaded.auditLogs.length > 0) {
+          const latestLocalLog = loaded.auditLogs[0];
+          const alreadyHasLoginLog = mergedAuditLogs.some((l) => l.id === latestLocalLog.id);
+          if (!alreadyHasLoginLog) {
+            mergedAuditLogs = [latestLocalLog, ...mergedAuditLogs];
+          }
+        }
+
+        const mergedData: AppData = {
+          ...freshData,
+          databaseId: dbId,
+          databaseName: freshData.databaseName || loaded.databaseName || profile?.name,
+          spreadsheetId: targetSpreadsheetId,
+          settings: resolvedSettings,
+          users: resolvedUsers,
+          orders: reconciledOrders,
+          deletedOrders: mergedDeleted,
+          activeSessions: options?.loginUser
+            ? registerOrUpdateDeviceSession(options.loginUser, freshData.activeSessions).updatedSessions
+            : freshData.activeSessions || loaded.activeSessions,
+          auditLogs: mergedAuditLogs,
+        };
+
+        skipNextAutoPushRef.current = !hasUnpushedDeletes;
+        setData(mergedData);
+        saveData(mergedData, dbId);
+        setInitialSheetLoadStatus('loaded');
+        setInitialSheetLoadMessage(null);
+        setLoadedSheetDatabaseId(dbId);
+        setLoadedSpreadsheetId(targetSpreadsheetId);
+        return mergedData;
+      } catch (err: any) {
+        if (reqId === pullRequestIdRef.current) {
+          setInitialSheetLoadStatus('error');
+          setInitialSheetLoadMessage(
+            err?.message ||
+              'Lỗi khi nhận dữ liệu từ Google Sheets. Chức năng đẩy dữ liệu lên đang tạm khóa.'
+          );
+        }
+        return null;
+      }
+    },
+    []
+  );
+
   // Database switch handler
   const handleSelectDatabase = async (dbId: string) => {
     setSelectedDbId(dbId);
     setLastUsedDatabaseId(dbId);
     const loaded = await loadDataAsync(dbId);
+    skipNextAutoPushRef.current = true;
     setData(loaded);
 
-    // Profile might have spreadsheetId even if loaded data didn't have it
-    const profiles = loadDatabaseProfiles();
-    const profile = profiles.find((p) => p.id === dbId);
-    const targetSpreadsheetId = loaded.spreadsheetId || profile?.spreadsheetId;
-
-    // If connected to Google Sheets, automatically sync/pull in background
-    if (targetSpreadsheetId && !loaded.isDemo) {
-      try {
-        const token = await getAccessToken();
-        if (token) {
-          const freshData = await loadDataFromGoogleSheets(token, targetSpreadsheetId);
-          if (freshData) {
-            const mergedDeleted = mergeDeletedOrders(loaded.deletedOrders, freshData.deletedOrders);
-            const hasUnpushedDeletes =
-              (loaded.deletedOrders?.length || 0) > 0 &&
-              mergedDeleted.length > (freshData.deletedOrders?.length || 0);
-            if (hasUnpushedDeletes) {
-              immediateSyncRequestedRef.current = true;
-            }
-            const reconciledOrders = reconcileRemoteOrdersWithLocal(
-              loaded.orders,
-              freshData.orders,
-              mergedDeleted,
-              loaded.lastSyncedAt
-            );
-            const mergedData: AppData = {
-              ...freshData,
-              orders: reconciledOrders,
-              deletedOrders: mergedDeleted,
-            };
-            setData(mergedData);
-            saveData(mergedData, dbId);
-          }
-        }
-      } catch (err) {
-        console.debug('Database switch background sheet sync:', err);
-      }
-    }
+    await pullSheetsDataForDatabase(dbId, { extraData: loaded });
   };
 
-  // Login success handler
+  // Login success handler: ALWAYS reload all data from Google Sheets and block push until loaded
   const handleLoginSuccess = async (user: AppUser, dbId: string) => {
     setSelectedDbId(dbId);
     setLastUsedDatabaseId(dbId);
     const loaded = await loadDataAsync(dbId);
-    
+
+    const profiles = loadDatabaseProfiles();
+    const profile = profiles.find((p) => p.id === dbId);
+    const targetSpreadsheetId = loaded.spreadsheetId || profile?.spreadsheetId;
+    const needsSheets = !loaded.isDemo && Boolean(targetSpreadsheetId);
+
+    // Block all push syncs BEFORE entering workspace if this DB is linked to Google Sheets
+    if (needsSheets) {
+      setInitialSheetLoadStatus('loading');
+      setInitialSheetLoadMessage('Đang nạp lại toàn bộ dữ liệu từ Google Sheets vào phần mềm...');
+      setLoadedSheetDatabaseId(null);
+      setLoadedSpreadsheetId(null);
+    } else {
+      setInitialSheetLoadStatus('not_needed');
+      setInitialSheetLoadMessage(null);
+      setLoadedSheetDatabaseId(dbId);
+      setLoadedSpreadsheetId(null);
+    }
+
     // Register device session & check concurrent login conflict
     setHasDismissedConflict(false);
-    const { updatedSessions, conflictingSession } = registerOrUpdateDeviceSession(user, loaded.activeSessions);
+    const { updatedSessions, conflictingSession } = registerOrUpdateDeviceSession(
+      user,
+      loaded.activeSessions
+    );
     if (conflictingSession) {
       setDeviceConflictSession(conflictingSession);
     }
@@ -536,53 +687,35 @@ export default function App() {
 
     const updatedData: AppData = {
       ...loaded,
+      spreadsheetId: targetSpreadsheetId,
       activeSessions: updatedSessions,
       auditLogs: appendAuditLog(loaded.auditLogs, loginLog),
     };
 
+    skipNextAutoPushRef.current = true;
     setData(updatedData);
+    saveData(updatedData, dbId);
     setCurrentUser(user);
     setIsLoginModalOpen(false);
 
-    // Profile might have spreadsheetId even if loaded data didn't have it
-    const profiles = loadDatabaseProfiles();
-    const profile = profiles.find((p) => p.id === dbId);
-    const targetSpreadsheetId = loaded.spreadsheetId || profile?.spreadsheetId;
-
-    // If connected to Google Sheets, automatically sync/pull to ensure fresh data
-    if (targetSpreadsheetId && !loaded.isDemo) {
-      try {
-        const token = await getAccessToken();
-        if (token) {
-          const freshData = await loadDataFromGoogleSheets(token, targetSpreadsheetId);
-          if (freshData) {
-            const mergedDeleted = mergeDeletedOrders(loaded.deletedOrders, freshData.deletedOrders);
-            const hasUnpushedDeletes =
-              (loaded.deletedOrders?.length || 0) > 0 &&
-              mergedDeleted.length > (freshData.deletedOrders?.length || 0);
-            if (hasUnpushedDeletes) {
-              immediateSyncRequestedRef.current = true;
-            }
-            const reconciledOrders = reconcileRemoteOrdersWithLocal(
-              loaded.orders,
-              freshData.orders,
-              mergedDeleted,
-              loaded.lastSyncedAt
-            );
-            // Keep current session in fresh data
-            const freshWithSession: AppData = {
-              ...freshData,
-              orders: reconciledOrders,
-              deletedOrders: mergedDeleted,
-              activeSessions: registerOrUpdateDeviceSession(user, freshData.activeSessions).updatedSessions,
-              auditLogs: appendAuditLog(freshData.auditLogs || loaded.auditLogs, loginLog),
-            };
-            setData(freshWithSession);
-            saveData(freshWithSession, dbId);
-          }
-        }
-      } catch (err) {
-        console.debug('Login background sheet sync:', err);
+    // Force full reload from Google Sheets right after login
+    if (needsSheets) {
+      const pulled = await pullSheetsDataForDatabase(dbId, {
+        isLoginReload: true,
+        loginUser: user,
+        extraData: updatedData,
+      });
+      if (pulled) {
+        setGlobalBanner({
+          type: 'success',
+          message: '✓ Đã nạp lại toàn bộ dữ liệu từ Google Sheets vào phần mềm thành công!',
+        });
+      } else {
+        setGlobalBanner({
+          type: 'error',
+          message:
+            '⚠️ Chưa nạp xong dữ liệu từ Google Sheets! Hệ thống đã tạm khóa chức năng đồng bộ đẩy dữ liệu lên cho đến khi nạp lại thành công.',
+        });
       }
     }
   };
@@ -592,7 +725,16 @@ export default function App() {
     setSelectedDbId(profile.id);
     setLastUsedDatabaseId(profile.id);
     const loaded = await loadDataAsync(profile.id);
+    skipNextAutoPushRef.current = true;
     setData(loaded);
+    if (!profile.isDemo && profile.spreadsheetId) {
+      await pullSheetsDataForDatabase(profile.id, { extraData: loaded });
+    } else {
+      setInitialSheetLoadStatus('not_needed');
+      setInitialSheetLoadMessage(null);
+      setLoadedSheetDatabaseId(profile.id);
+      setLoadedSpreadsheetId(null);
+    }
   };
 
   // Users updated handler (e.g. after resetting official Admin password from LoginModal)
@@ -1015,6 +1157,23 @@ export default function App() {
     );
   };
 
+  const handleBatchDeletePurchases = (billIds: string[]) => {
+    if (!billIds || billIds.length === 0) return;
+    const idSet = new Set(billIds);
+    const deletedBills = data.purchases.filter((b) => idSet.has(b.id));
+    setData((prev) => ({
+      ...prev,
+      purchases: prev.purchases.filter((b) => !idSet.has(b.id)),
+    }));
+
+    logUserAction(
+      'delete',
+      'purchase',
+      `${deletedBills.length} phiếu nhập`,
+      `Xóa hàng loạt ${deletedBills.length} phiếu nhập kho: ${deletedBills.map((b) => b.billNo).slice(0, 5).join(', ')}${deletedBills.length > 5 ? '...' : ''}`
+    );
+  };
+
   // Supplier Handlers
   const handleSaveSupplier = (supplier: Supplier) => {
     const isExisting = data.suppliers.some((s) => s.id === supplier.id);
@@ -1233,13 +1392,18 @@ export default function App() {
   const autoSyncTimerRef = React.useRef<any>(null);
 
   useEffect(() => {
-    // Skip auto-push on initial load
+    // Skip auto-push on initial load or immediately after pulling from Google Sheets / local storage
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
 
-    if (!autoSyncEnabled || data.isDemo || !currentUser || !data.spreadsheetId) {
+    if (skipNextAutoPushRef.current) {
+      skipNextAutoPushRef.current = false;
+      return;
+    }
+
+    if (!autoSyncEnabled || data.isDemo || !currentUser || !data.spreadsheetId || isPushSyncBlocked) {
       immediateSyncRequestedRef.current = false;
       return;
     }
@@ -1256,6 +1420,9 @@ export default function App() {
     // Push changes to Google Sheets (fast 300ms for deletions, 4.5s debounce for normal edits)
     autoSyncTimerRef.current = setTimeout(async () => {
       try {
+        if (isPushSyncBlockedRef.current) {
+          return;
+        }
         const token = await getAccessToken();
         if (!token || !googleConnState.isConnected) {
           setHasPendingSync(true);
@@ -1299,6 +1466,7 @@ export default function App() {
     currentUser,
     data.spreadsheetId,
     googleConnState.isConnected,
+    isPushSyncBlocked,
   ]);
 
   // Direction 2: Multi-device auto-sync (pull remote updates if another device made changes)
@@ -1383,6 +1551,16 @@ export default function App() {
       });
       return;
     }
+    if (isPushSyncBlocked) {
+      setGlobalBanner({
+        type: 'error',
+        message:
+          initialSheetLoadStatus === 'loading'
+            ? '⏳ Đang nạp lại dữ liệu từ Google Sheets vào phần mềm. Vui lòng chờ nạp xong trước khi đồng bộ đẩy dữ liệu lên!'
+            : '🔒 Chưa nạp xong dữ liệu từ Google Sheets! Hệ thống đang tạm khóa đồng bộ đẩy dữ liệu lên. Vui lòng bấm "Nạp lại từ Google Sheets" trước.',
+      });
+      return;
+    }
     setSyncModalMode('push');
   };
 
@@ -1395,6 +1573,7 @@ export default function App() {
         ...loaded,
         orders: cleanOrders,
       };
+      skipNextAutoPushRef.current = true;
       setData(refreshed);
       saveData(refreshed, selectedDbId);
       setGlobalBanner({
@@ -1417,6 +1596,17 @@ export default function App() {
       setGlobalBanner({
         type: 'error',
         message: '⚠️ CẢNH BÁO: Dữ liệu mẫu Demo không cho phép đẩy lên Google Sheets để tránh ghi đè dữ liệu thật.',
+      });
+      return;
+    }
+
+    if (isPushSyncBlocked) {
+      setGlobalBanner({
+        type: 'error',
+        message:
+          initialSheetLoadStatus === 'loading'
+            ? '⏳ Đang nạp lại dữ liệu từ Google Sheets vào phần mềm. Không thể đẩy dữ liệu lên khi chưa nạp xong!'
+            : '🔒 Chưa nạp xong dữ liệu từ Google Sheets! Chức năng Đẩy lên Sheets đang tạm khóa để tránh ghi đè dữ liệu. Hãy bấm "Nhận từ Sheets" trước.',
       });
       return;
     }
@@ -1519,8 +1709,13 @@ export default function App() {
           activeSessions: data.activeSessions,
           lastSyncedAt: new Date().toISOString(),
         };
+        skipNextAutoPushRef.current = true;
         setData(updated);
         saveData(updated, selectedDbId);
+        setInitialSheetLoadStatus('loaded');
+        setInitialSheetLoadMessage(null);
+        setLoadedSheetDatabaseId(selectedDbId);
+        setLoadedSpreadsheetId(data.spreadsheetId || null);
         setGlobalBanner({
           type: 'success',
           message: `✓ Đã nhận dữ liệu mới nhất từ Google Sheets! Đã đồng bộ ${mergedOrders.length} đơn hàng theo mã gốc.`,
@@ -1544,6 +1739,17 @@ export default function App() {
       setGlobalBanner({
         type: 'error',
         message: '⚠️ Chế độ Demo không hỗ trợ đồng bộ 2 chiều.',
+      });
+      return;
+    }
+
+    if (isPushSyncBlocked) {
+      setGlobalBanner({
+        type: 'error',
+        message:
+          initialSheetLoadStatus === 'loading'
+            ? '⏳ Đang nạp lại dữ liệu từ Google Sheets vào phần mềm. Không thể đồng bộ đẩy dữ liệu lên khi chưa nạp xong!'
+            : '🔒 Chưa nạp xong dữ liệu từ Google Sheets! Không thể đẩy dữ liệu lên lúc này. Vui lòng dùng "Nhận từ Sheets" để nạp dữ liệu trước.',
       });
       return;
     }
@@ -1625,12 +1831,22 @@ export default function App() {
     setLastUsedDatabaseId(selectedDbId);
     setCurrentUser(null);
     setIsExitModalOpen(false);
+    setInitialSheetLoadStatus('idle');
+    setInitialSheetLoadMessage(null);
+    setLoadedSheetDatabaseId(null);
+    setLoadedSpreadsheetId(null);
   };
 
   const handleConfirmSyncAndExit = async () => {
     if (data.isDemo) {
       handleDirectLogout();
       return;
+    }
+
+    if (isPushSyncBlocked) {
+      throw new Error(
+        'Chưa nạp xong dữ liệu từ Google Sheets nên không thể đồng bộ đẩy lên trước khi thoát. Vui lòng chọn "Thoát không đồng bộ" hoặc chờ nạp xong dữ liệu.'
+      );
     }
 
     let token = await getAccessToken();
@@ -1647,6 +1863,14 @@ export default function App() {
     handleDirectLogout();
   };
 
+  const loginSheetSummary = {
+    orders: data.orders.length,
+    products: data.products.length,
+    customers: data.customers.length,
+    purchases: data.purchases.length,
+    lastSyncedAt: data.lastSyncedAt,
+  };
+
   // 1. REQUIREMENT: "khi mở phần mềm hiện cửa sổ đăng nhập đầu tiên"
   if (!currentUser) {
     return (
@@ -1659,6 +1883,10 @@ export default function App() {
           onLogin={handleLoginSuccess}
           onDatabaseCreated={handleDatabaseCreated}
           onUsersUpdated={handleUsersUpdatedFromLogin}
+          initialSheetLoadStatus={initialSheetLoadStatus}
+          initialSheetLoadMessage={initialSheetLoadMessage}
+          onPullFromSheets={(dbId) => pullSheetsDataForDatabase(dbId)}
+          sheetSummary={loginSheetSummary}
         />
       </div>
     );
@@ -1734,6 +1962,48 @@ export default function App() {
     </div>
   ) : null;
 
+  const initialSheetLoadBanner =
+    isPushSyncBlocked && currentUser ? (
+      <div
+        className={`px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-bold shadow-md border-b z-30 ${
+          initialSheetLoadStatus === 'loading'
+            ? 'bg-blue-600 text-white border-blue-700'
+            : 'bg-amber-500 text-slate-950 border-amber-600'
+        }`}
+      >
+        <div className="w-full px-2 sm:px-6 lg:px-8 xl:px-10 mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {initialSheetLoadStatus === 'loading' ? (
+              <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5 animate-spin shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            )}
+            <span className="leading-snug">
+              {initialSheetLoadStatus === 'loading'
+                ? 'Đang nạp lại toàn bộ dữ liệu từ Google Sheets vào phần mềm... Chức năng đồng bộ đẩy dữ liệu lên đang tạm khóa cho đến khi nạp xong.'
+                : initialSheetLoadMessage ||
+                  'Chưa nạp xong dữ liệu từ Google Sheets! Chức năng đồng bộ đẩy dữ liệu lên đang tạm khóa để tránh ghi đè dữ liệu.'}
+            </span>
+          </div>
+          {initialSheetLoadStatus !== 'loading' && (
+            <button
+              type="button"
+              onClick={() =>
+                void pullSheetsDataForDatabase(selectedDbId, {
+                  isLoginReload: true,
+                  loginUser: currentUser,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-xs font-black shadow-xs cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Nạp lại từ Google Sheets</span>
+            </button>
+          )}
+        </div>
+      </div>
+    ) : null;
+
   const globalBannerEl = globalBanner ? (
     <div
       className={`px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between transition-all ${
@@ -1774,6 +2044,8 @@ export default function App() {
       isGoogleAuthenticated={hasGoogleToken}
       isSpreadsheetLinked={Boolean(data.spreadsheetId)}
       googleConnectionStatus={googleConnState.status}
+      isPushBlocked={isPushSyncBlocked}
+      initialSheetLoadStatus={initialSheetLoadStatus}
       uiTheme={uiTheme}
       currentTab={currentTab}
     />
@@ -1797,11 +2069,19 @@ export default function App() {
       spreadsheetId={data.spreadsheetId}
       isDemo={data.isDemo}
       currentDeviceName={currentDeviceNameState}
+      isPushBlocked={isPushSyncBlocked}
+      initialSheetLoadStatus={initialSheetLoadStatus}
       onManualReset={handleManualResetData}
       onManualPush={handleManualPush}
       onManualPull={handleManualPull}
       onManualSync2Way={handleManualSync2Way}
-      onOpenSyncModal={() => setSyncModalMode('push')}
+      onOpenSyncModal={() => {
+        if (isPushSyncBlocked) {
+          handleQuickSync();
+          return;
+        }
+        setSyncModalMode('push');
+      }}
     />
   );
 
@@ -1847,6 +2127,7 @@ export default function App() {
               settings={data.settings}
               onSavePurchase={handleSavePurchase}
               onDeletePurchase={handleDeletePurchase}
+              onBatchDeletePurchases={handleBatchDeletePurchases}
               onBatchUpdatePurchases={handleBatchUpdatePurchases}
               onSaveSupplier={handleSaveSupplier}
               onDeleteSupplier={handleDeleteSupplier}
@@ -1906,17 +2187,39 @@ export default function App() {
               data={data}
               onUpdateSettings={handleUpdateSettings}
               onRestoreFromSheets={(restored) => {
+                skipNextAutoPushRef.current = true;
                 setData(restored);
                 saveData(restored, selectedDbId);
+                if (!restored.isDemo && restored.spreadsheetId) {
+                  setInitialSheetLoadStatus('loaded');
+                  setInitialSheetLoadMessage(null);
+                  setLoadedSheetDatabaseId(selectedDbId);
+                  setLoadedSpreadsheetId(restored.spreadsheetId);
+                }
               }}
               onResetEmptyData={handleResetEmptyData}
               onResetSampleData={handleResetSampleData}
               onResequenceOrders={handleResequenceOrders}
-              onOpenSyncModal={(mode) => setSyncModalMode(mode)}
+              onOpenSyncModal={(mode) => {
+                if (mode === 'push' && isPushSyncBlocked) {
+                  handleQuickSync();
+                  return;
+                }
+                setSyncModalMode(mode);
+              }}
               onOpenSwitchDatabaseModal={() => setIsLoginModalOpen(true)}
               autoSyncEnabled={autoSyncEnabled}
               onToggleAutoSync={handleToggleAutoSync}
               isAutoSyncing={isAutoSyncing}
+              isPushBlocked={isPushSyncBlocked}
+              initialSheetLoadStatus={initialSheetLoadStatus}
+              initialSheetLoadMessage={initialSheetLoadMessage}
+              onRetryInitialPull={() =>
+                void pullSheetsDataForDatabase(selectedDbId, {
+                  isLoginReload: true,
+                  loginUser: currentUser,
+                })
+              }
             />
           )}
         </main>
@@ -1942,6 +2245,7 @@ export default function App() {
             {demoBanner}
             {navbarEl}
             {driveWarningBanner}
+            {initialSheetLoadBanner}
             {globalBannerEl}
             {mainContent}
           </div>
@@ -1951,6 +2255,7 @@ export default function App() {
           {demoBanner}
           {navbarEl}
           {driveWarningBanner}
+          {initialSheetLoadBanner}
           {globalBannerEl}
           <div
             className={`w-full flex flex-1 max-w-full overflow-x-clip ${
@@ -1994,6 +2299,10 @@ export default function App() {
           onDatabaseCreated={handleDatabaseCreated}
           onUsersUpdated={handleUsersUpdatedFromLogin}
           onClose={() => setIsLoginModalOpen(false)}
+          initialSheetLoadStatus={initialSheetLoadStatus}
+          initialSheetLoadMessage={initialSheetLoadMessage}
+          onPullFromSheets={(dbId) => pullSheetsDataForDatabase(dbId)}
+          sheetSummary={loginSheetSummary}
         />
       )}
 
@@ -2006,6 +2315,7 @@ export default function App() {
           onConfirmSyncAndExit={handleConfirmSyncAndExit}
           data={data}
           isSyncing={isSyncing}
+          isPushBlocked={isPushSyncBlocked}
         />
       )}
 
@@ -2041,6 +2351,7 @@ export default function App() {
           isOpen={!!syncModalMode}
           mode={syncModalMode}
           data={data}
+          isPushBlocked={isPushSyncBlocked}
           onClose={() => setSyncModalMode(null)}
           onSuccessPush={(spreadsheetId, webUrl, syncedAt) => {
             const now = syncedAt || new Date().toISOString();
@@ -2071,8 +2382,15 @@ export default function App() {
               deletedOrders: mergedDeleted,
               orders: filterDeletedOrders(restoredData.orders, mergedDeleted),
             };
+            skipNextAutoPushRef.current = true;
             setData(finalPullData);
             saveData(finalPullData, selectedDbId);
+            if (!finalPullData.isDemo && finalPullData.spreadsheetId) {
+              setInitialSheetLoadStatus('loaded');
+              setInitialSheetLoadMessage(null);
+              setLoadedSheetDatabaseId(selectedDbId);
+              setLoadedSpreadsheetId(finalPullData.spreadsheetId);
+            }
             setGlobalBanner({
               type: 'success',
               message: '✓ Đã nạp và khôi phục dữ liệu từ Google Sheets thành công!',
@@ -2102,7 +2420,13 @@ export default function App() {
         currentUser={currentUser}
         ordersCount={data.orders.length}
         purchasesCount={data.purchases.length}
-        onOpenSyncModal={() => setSyncModalMode('push')}
+        onOpenSyncModal={() => {
+          if (isPushSyncBlocked) {
+            handleQuickSync();
+            return;
+          }
+          setSyncModalMode('push');
+        }}
         onOpenLoginModal={() => setIsLoginModalOpen(true)}
         onLogout={handleOpenExitConfirm}
         onOpenAuditLog={() => setIsAuditLogOpen(true)}
@@ -2115,6 +2439,8 @@ export default function App() {
         lastSyncedAt={data.lastSyncedAt}
         spreadsheetId={data.spreadsheetId}
         currentDeviceName={currentDeviceNameState}
+        isPushBlocked={isPushSyncBlocked}
+        initialSheetLoadStatus={initialSheetLoadStatus}
         onManualReset={handleManualResetData}
         onManualPush={handleManualPush}
         onManualPull={handleManualPull}

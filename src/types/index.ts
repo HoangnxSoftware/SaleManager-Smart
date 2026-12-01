@@ -312,6 +312,8 @@ export interface DeletedOrderRecord {
   deletedByName?: string;
 }
 
+export type InitialSheetLoadStatus = 'idle' | 'loading' | 'loaded' | 'error' | 'not_needed';
+
 export interface AppData {
   databaseId?: string;
   databaseName?: string;

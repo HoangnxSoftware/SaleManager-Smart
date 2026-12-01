@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppUser, AppSettings, UiTheme } from '../../types';
+import { AppUser, AppSettings, InitialSheetLoadStatus, UiTheme } from '../../types';
 import { MainTab, TAB_LABELS } from './Sidebar';
 import {
   ShoppingBag,
@@ -36,6 +36,8 @@ interface NavbarProps {
   isGoogleAuthenticated?: boolean;
   isSpreadsheetLinked?: boolean;
   googleConnectionStatus?: 'disconnected' | 'connected' | 'expired' | 'interrupted';
+  isPushBlocked?: boolean;
+  initialSheetLoadStatus?: InitialSheetLoadStatus;
   uiTheme?: UiTheme;
   currentTab?: MainTab;
 }
@@ -59,10 +61,13 @@ export const Navbar: React.FC<NavbarProps> = ({
   isGoogleAuthenticated = false,
   isSpreadsheetLinked = false,
   googleConnectionStatus,
+  isPushBlocked = false,
+  initialSheetLoadStatus = 'idle',
   uiTheme = 'classic',
   currentTab = 'sales',
 }) => {
   const isBusy = isSyncing || isAutoSyncing;
+  const isInitialLoading = isPushBlocked && initialSheetLoadStatus === 'loading';
   const isDriveHealthy =
     googleConnectionStatus ? googleConnectionStatus === 'connected' : isGoogleAuthenticated;
   const isGoogleConnected = isDriveHealthy && isSpreadsheetLinked;
@@ -70,7 +75,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isEnterprise = uiTheme === 'enterprise_minimal';
 
   if (isEnterprise) {
-    const activeLabel = TAB_LABELS[currentTab] || 'Bán hàng';
+    const activeLabel = TAB_LABELS[currentTab] || 'Bán hàng (Đầu ra)';
     return (
       <header className="sticky top-0 z-40 bg-[#FBFBFD]/90 backdrop-blur-xl border-b border-[#E5E5EA] max-w-full">
         <div className="w-full h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 max-w-full">
@@ -120,20 +125,32 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap shadow-2xs ${
                   !isDriveHealthy
                     ? 'bg-[#FF3B30] hover:bg-[#D70015] text-white'
+                    : isPushBlocked
+                    ? 'bg-[#FF9500] hover:bg-[#CC7700] text-white'
                     : !isGoogleConnected
                     ? 'bg-[#FF9500] hover:bg-[#CC7700] text-white'
                     : 'bg-[#248A3D] hover:bg-[#1E7533] text-white'
                 }`}
-                title="Đồng bộ Google Sheets"
+                title={
+                  isPushBlocked
+                    ? 'Chưa nạp xong dữ liệu từ Google Sheets — tạm khóa đẩy dữ liệu lên'
+                    : 'Đồng bộ Google Sheets'
+                }
               >
-                {isBusy ? (
+                {isBusy || isInitialLoading ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : isPushBlocked ? (
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
                 ) : (
                   <Cloud className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline">
                   {isBusy
                     ? 'Đang đồng bộ...'
+                    : isInitialLoading
+                    ? 'Đang nạp Sheets...'
+                    : isPushBlocked
+                    ? 'Khóa đẩy (Chưa nạp)'
                     : !isDriveHealthy
                     ? 'Kết nối lại Drive'
                     : 'Đồng bộ Sheets'}
@@ -265,20 +282,30 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-[3px] border text-xs font-semibold transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
                   !isDriveHealthy
                     ? 'border-rose-300 bg-[#D13438] hover:bg-[#A4262C] text-white'
-                    : !isGoogleConnected
+                    : isPushBlocked || !isGoogleConnected
                     ? 'border-amber-300 bg-amber-500 hover:bg-amber-600 text-slate-950'
                     : 'border-white/30 bg-white/15 hover:bg-white/25 text-white'
                 }`}
-                title="Đồng bộ Google Sheets"
+                title={
+                  isPushBlocked
+                    ? 'Chưa nạp xong dữ liệu từ Google Sheets — tạm khóa đẩy dữ liệu lên'
+                    : 'Đồng bộ Google Sheets'
+                }
               >
-                {isBusy ? (
+                {isBusy || isInitialLoading ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : isPushBlocked ? (
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
                 ) : (
                   <Cloud className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline">
                   {isBusy
                     ? 'Đang đồng bộ...'
+                    : isInitialLoading
+                    ? 'Đang nạp Sheets...'
+                    : isPushBlocked
+                    ? 'Khóa đẩy (Chưa nạp)'
                     : !isDriveHealthy
                     ? 'Mất kết nối'
                     : 'Đồng bộ Sheets'}
@@ -416,16 +443,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={onQuickSync}
               disabled={isBusy}
               className={`p-1.5 sm:px-3 sm:py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 ${
-                isBusy
+                isBusy || isInitialLoading
                   ? 'border-blue-300 bg-blue-50 text-blue-700'
                   : !isDriveHealthy
                   ? 'border-rose-400 bg-rose-100 hover:bg-rose-200 text-rose-900 shadow-xs animate-pulse'
-                  : !isGoogleConnected
+                  : isPushBlocked || !isGoogleConnected
                   ? 'border-yellow-400 bg-yellow-100 hover:bg-yellow-200 text-yellow-900 shadow-xs'
                   : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
               }`}
               title={
-                !isDriveHealthy
+                isPushBlocked
+                  ? 'Chưa nạp xong dữ liệu từ Google Sheets — tạm khóa đẩy dữ liệu lên'
+                  : !isDriveHealthy
                   ? googleConnectionStatus === 'interrupted'
                     ? 'Kết nối Google Drive bị gián đoạn — Bấm để kiểm tra hoặc kết nối lại'
                     : 'Phiên Google Drive đã hết hạn — Bấm để kết nối lại'
@@ -435,8 +464,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               }
               aria-label="Đồng bộ Google Sheets"
             >
-              {isBusy ? (
+              {isBusy || isInitialLoading ? (
                 <RefreshCw className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
+              ) : isPushBlocked ? (
+                <Lock className="w-4 h-4 text-amber-700 shrink-0" />
               ) : (
                 <div className="relative shrink-0 flex items-center justify-center">
                   <Cloud className={`w-4 h-4 ${!isDriveHealthy ? 'text-rose-600' : !isGoogleConnected ? 'text-amber-700' : 'text-blue-600'}`} />
@@ -461,6 +492,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="hidden sm:inline font-bold">
                 {isBusy
                   ? 'Đang đồng bộ...'
+                  : isInitialLoading
+                  ? 'Đang nạp Sheets...'
+                  : isPushBlocked
+                  ? 'Khóa đẩy (Chưa nạp)'
                   : !isDriveHealthy
                   ? 'Mất kết nối Drive'
                   : 'Đồng bộ Sheets'}

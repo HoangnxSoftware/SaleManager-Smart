@@ -35,6 +35,7 @@ interface GoogleSheetsSyncModalProps {
   isOpen: boolean;
   mode: 'push' | 'pull';
   data: AppData;
+  isPushBlocked?: boolean;
   onClose: () => void;
   onSuccessPush?: (spreadsheetId: string, webUrl: string, lastSyncedAt?: string) => void;
   onSuccessPull?: (restoredData: AppData) => void;
@@ -45,6 +46,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   isOpen,
   mode,
   data,
+  isPushBlocked = false,
   onClose,
   onSuccessPush,
   onSuccessPull,
@@ -225,6 +227,12 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   // Action: Execute Push with current selected spreadsheet
   const handleExecutePush = async (forceOverwrite = false) => {
     if (!accessToken || !selectedSheetId) return;
+    if (isPushBlocked) {
+      setErrorMessage(
+        'Chưa nạp xong dữ liệu từ Google Sheets! Hệ thống đang tạm khóa chức năng đẩy dữ liệu lên cho đến khi nạp xong.'
+      );
+      return;
+    }
 
     if (hasMismatch && !forceOverwrite) {
       const ok = await confirm({
@@ -526,9 +534,9 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                           {/* Option 2: Force continue */}
                           <button
                             type="button"
-                            disabled={isExecuting || (data.isDemo && mode === 'push')}
+                            disabled={isExecuting || ((data.isDemo || isPushBlocked) && mode === 'push')}
                             onClick={() => (mode === 'push' ? handleExecutePush(true) : handleExecutePull(true))}
-                            className="px-4 py-3 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-bold text-xs transition-colors cursor-pointer"
+                            className="px-4 py-3 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Chấp nhận ghi đè dữ liệu dù thông tin không khớp"
                           >
                             Vẫn tiếp tục đồng bộ
@@ -555,6 +563,15 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {mode === 'push' && isPushBlocked && (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs flex items-center gap-2 font-semibold">
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-700" />
+                  <span>
+                    Chưa nạp xong dữ liệu từ Google Sheets! Hệ thống đang tạm khóa chức năng đẩy dữ liệu lên để tránh ghi đè dữ liệu.
+                  </span>
                 </div>
               )}
 
@@ -606,9 +623,9 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
             {accessToken && !hasMismatch && (
               <button
                 type="button"
-                disabled={isExecuting || !selectedSheetId || (data.isDemo && mode === 'push')}
+                disabled={isExecuting || !selectedSheetId || ((data.isDemo || isPushBlocked) && mode === 'push')}
                 onClick={() => (mode === 'push' ? handleExecutePush(false) : handleExecutePull(false))}
-                className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md transition-colors cursor-pointer disabled:opacity-50"
+                className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isExecuting ? (
                   <>

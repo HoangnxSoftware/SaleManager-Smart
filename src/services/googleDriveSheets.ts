@@ -1154,9 +1154,21 @@ export async function loadDataFromGoogleSheets(
           }
         }
       }
+    } else {
+      const status = sheetMetaRes.status;
+      if (status === 404) {
+        throw new Error('Không tìm thấy file Google Sheets đã liên kết trên Google Drive.');
+      }
+      if (status === 403) {
+        throw new Error('Không có quyền đọc file Google Sheets đã liên kết.');
+      }
+      throw new Error(`Không thể tải dữ liệu từ Google Sheets (mã lỗi ${status}).`);
     }
   } catch (err) {
     if (err instanceof GoogleDriveConnectionError) {
+      throw err;
+    }
+    if (err instanceof Error && /Google Sheets|quyền đọc/i.test(err.message)) {
       throw err;
     }
     console.debug('Error checking sheet titles:', err);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AppUser, DatabaseProfile } from '../types';
+import { AppData, AppUser, DatabaseProfile, InitialSheetLoadStatus } from '../types';
 import { useConfirm } from '../context/ConfirmContext';
 import {
   loadDatabaseProfiles,
@@ -19,6 +19,7 @@ import {
   createDatabaseSpreadsheetOnDrive,
   getAccessToken,
   loadDataFromGoogleSheets,
+  syncDataToGoogleSheets,
   DRIVE_FOLDER_NAME,
   getGoogleDriveConnectionState,
   subscribeGoogleAuthState,
@@ -67,6 +68,16 @@ interface LoginModalProps {
   onDatabaseCreated: (newProfile: DatabaseProfile) => void;
   onUsersUpdated?: (updatedUsers: AppUser[], databaseId: string) => void;
   onClose?: () => void;
+  initialSheetLoadStatus?: InitialSheetLoadStatus;
+  initialSheetLoadMessage?: string | null;
+  onPullFromSheets?: (databaseId: string) => Promise<AppData | null>;
+  sheetSummary?: {
+    orders: number;
+    products: number;
+    customers: number;
+    purchases: number;
+    lastSyncedAt?: string;
+  } | null;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
@@ -78,6 +89,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onDatabaseCreated,
   onUsersUpdated,
   onClose,
+  initialSheetLoadStatus = 'idle',
+  initialSheetLoadMessage,
+  onPullFromSheets,
+  sheetSummary,
 }) => {
   const confirm = useConfirm();
   // Profiles
@@ -126,6 +141,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const activeProfile = profiles.find((p) => p.id === selectedDbId) || profiles[0];
   const isSelectedDbDemo = activeProfile?.isDemo ?? (selectedDbId === DEMO_DATABASE_ID);
 
+  const lastAutoPullKeyRef = React.useRef<string>('');
+
   useEffect(() => {
     setGoogleConn(getGoogleDriveConnectionState());
     const unsubscribe = subscribeGoogleAuthState((_hasToken, state) => {
@@ -136,6 +153,29 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     });
     return unsubscribe;
   }, []);
+
+  // Automatically pull data from Google Sheets as soon as Google Drive connects (or DB changes while connected)
+  useEffect(() => {
+    if (!googleConn.isConnected) {
+      lastAutoPullKeyRef.current = '';
+      return;
+    }
+    if (!onPullFromSheets || isSelectedDbDemo || !activeProfile?.spreadsheetId) {
+      return;
+    }
+    const pullKey = `${selectedDbId}:${activeProfile.spreadsheetId}`;
+    if (lastAutoPullKeyRef.current === pullKey) {
+      return;
+    }
+    lastAutoPullKeyRef.current = pullKey;
+    void onPullFromSheets(selectedDbId);
+  }, [
+    googleConn.isConnected,
+    selectedDbId,
+    isSelectedDbDemo,
+    activeProfile?.spreadsheetId,
+    onPullFromSheets,
+  ]);
 
   const handleConnectGoogleDrive = async () => {
     try {
@@ -393,6 +433,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
       let spreadsheetId: string | undefined = undefined;
       let spreadsheetUrl: string | undefined = undefined;
+      let creationToken: string | null = null;
 
       // Automatically create dedicated Google Spreadsheet in SaleManager-Smart folder if selected
       if (createGoogleSheetAlso) {
@@ -404,6 +445,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             token = signRes?.accessToken || null;
           }
           if (token) {
+            creationToken = token;
             setCreateDbStatusMsg('Đang tạo file Google Sheet định dạng text trong thư mục SaleManager-Smart...');
             const res = await createDatabaseSpreadsheetOnDrive(
               token,
@@ -418,7 +460,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         }
       }
 
-      const { profile } = createNewDatabase({
+      const { profile, data: newDbData } = createNewDatabase({
         name: newDbName.trim() || newCompanyName.trim(),
         companyName: newCompanyName.trim(),
         taxCode: newTaxCode.trim(),
@@ -426,6 +468,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         spreadsheetId,
         spreadsheetUrl,
       });
+
+      if (spreadsheetId && creationToken) {
+        try {
+          setCreateDbStatusMsg('Đang khởi tạo thông tin đơn vị ban đầu trên Google Sheet...');
+          await syncDataToGoogleSheets(newDbData, creationToken, spreadsheetId);
+        } catch (seedErr) {
+          console.warn('Không thể ghi metadata ban đầu lên Google Sheet mới:', seedErr);
+        }
+      }
 
       const updatedList = loadDatabaseProfiles();
       setProfiles(updatedList);
@@ -536,28 +587,90 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
 
             {googleConn.isConnected ? (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-emerald-200">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold shrink-0">
-                    <CheckCircle2 className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 text-xs">
-                    <div className="font-bold text-slate-900 truncate">
-                      {googleConn.user?.displayName || 'Tài khoản Google Drive'}
+              <div className="space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-emerald-200">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold shrink-0">
+                      <CheckCircle2 className="w-5 h-5" />
                     </div>
-                    <div className="text-slate-600 truncate">
-                      {googleConn.user?.email || 'Đã xác thực quyền đồng bộ Google Drive & Sheets'}
+                    <div className="min-w-0 text-xs">
+                      <div className="font-bold text-slate-900 truncate">
+                        {googleConn.user?.displayName || 'Tài khoản Google Drive'}
+                      </div>
+                      <div className="text-slate-600 truncate">
+                        {googleConn.user?.email || 'Đã xác thực quyền đồng bộ Google Drive & Sheets'}
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={isConnectingGoogle}
+                    onClick={handleConnectGoogleDrive}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    {isConnectingGoogle ? 'Đang kết nối...' : 'Đổi tài khoản Google'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={isConnectingGoogle}
-                  onClick={handleConnectGoogleDrive}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                >
-                  {isConnectingGoogle ? 'Đang kết nối...' : 'Đổi tài khoản Google'}
-                </button>
+
+                {/* Auto-pull Google Sheets status right after Drive connection */}
+                {!isSelectedDbDemo && activeProfile?.spreadsheetId && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      initialSheetLoadStatus === 'loading'
+                        ? 'bg-blue-50 border-blue-300 text-blue-900'
+                        : initialSheetLoadStatus === 'loaded'
+                        ? 'bg-white border-emerald-300 text-emerald-900'
+                        : initialSheetLoadStatus === 'error'
+                        ? 'bg-rose-50 border-rose-300 text-rose-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      {initialSheetLoadStatus === 'loading' ? (
+                        <RefreshCw className="w-4 h-4 text-blue-600 animate-spin shrink-0 mt-0.5" />
+                      ) : initialSheetLoadStatus === 'loaded' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold">
+                          {initialSheetLoadStatus === 'loading'
+                            ? 'Đang tự động nhận dữ liệu từ Google Sheets vào phần mềm...'
+                            : initialSheetLoadStatus === 'loaded'
+                            ? 'Đã tự động nhận dữ liệu từ Google Sheets trước khi đăng nhập'
+                            : initialSheetLoadStatus === 'error'
+                            ? 'Chưa nhận được dữ liệu từ Google Sheets'
+                            : 'Sẵn sàng nhận dữ liệu từ Google Sheets'}
+                        </div>
+                        {initialSheetLoadStatus === 'loaded' && sheetSummary ? (
+                          <div className="text-[11px] text-slate-600 mt-0.5">
+                            Đã nạp: <strong>{sheetSummary.orders}</strong> đơn hàng •{' '}
+                            <strong>{sheetSummary.products}</strong> sản phẩm •{' '}
+                            <strong>{sheetSummary.customers}</strong> khách hàng •{' '}
+                            <strong>{sheetSummary.purchases}</strong> phiếu nhập
+                          </div>
+                        ) : (
+                          initialSheetLoadMessage && (
+                            <div className="text-[11px] mt-0.5 leading-snug">
+                              {initialSheetLoadMessage}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    </div>
+                    {onPullFromSheets && initialSheetLoadStatus !== 'loading' && (
+                      <button
+                        type="button"
+                        onClick={() => void onPullFromSheets(selectedDbId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-[11px] shrink-0 cursor-pointer self-start sm:self-auto"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>{initialSheetLoadStatus === 'error' ? 'Thử nhận lại' : 'Nhận lại'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-3">

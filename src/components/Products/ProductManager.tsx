@@ -9,6 +9,7 @@ import {
 import { calculateCurrentInventory } from '../../services/fifo';
 import { ProductModal } from './ProductModal';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
+import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import { useConfirm } from '../../context/ConfirmContext';
 import {
   Package,
@@ -33,6 +34,28 @@ import {
   Eye,
   ShieldAlert
 } from 'lucide-react';
+
+const PRODUCT_COLUMNS: ColumnOption[] = [
+  { key: 'select', label: 'Chọn', required: true },
+  { key: 'stt', label: 'STT', required: true },
+  { key: 'order', label: 'Thứ tự' },
+  { key: 'code', label: 'Mã HH', required: true },
+  { key: 'reconciliationCode', label: 'Mã đối chiếu' },
+  { key: 'name', label: 'Tên HH', required: true },
+  { key: 'category', label: 'Nhóm / Loại HH' },
+  { key: 'purchaseUnit', label: 'ĐVT_Mua' },
+  { key: 'conversionRate', label: 'SL quy đổi' },
+  { key: 'saleUnit', label: 'ĐVT_Bán' },
+  { key: 'vatRate', label: 'Thuế suất' },
+  { key: 'profitMargin', label: 'Tỷ suất lợi nhuận (%)' },
+  { key: 'defaultSalePrice', label: 'Giá bán mặc định' },
+  { key: 'priceVariance', label: 'Biên độ (+/-)' },
+  { key: 'currentStock', label: 'Tồn kho hiện tại' },
+  { key: 'inventoryValue', label: 'Trị giá tồn kho hiện tại' },
+  { key: 'actions', label: 'Thao tác' },
+];
+
+const PRODUCT_COLS_STORAGE_KEY = 'sm_cols_products_v1';
 
 interface ProductManagerProps {
   products: Product[];
@@ -82,6 +105,47 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+
+  const [visibleColumns, setVisibleColumns] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(PRODUCT_COLS_STORAGE_KEY);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr) && arr.length > 0) return new Set(arr);
+      }
+    } catch {
+      // ignore
+    }
+    return new Set(PRODUCT_COLUMNS.map((c) => c.key));
+  });
+
+  const persistVisibleColumns = (next: Set<string>) => {
+    setVisibleColumns(next);
+    try {
+      localStorage.setItem(PRODUCT_COLS_STORAGE_KEY, JSON.stringify(Array.from(next)));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleColumn = (key: string) => {
+    const next = new Set(visibleColumns);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    persistVisibleColumns(next);
+  };
+
+  const handleShowAllColumns = () => {
+    persistVisibleColumns(new Set(PRODUCT_COLUMNS.map((c) => c.key)));
+  };
+
+  const isColVisible = (key: string) => {
+    const col = PRODUCT_COLUMNS.find((c) => c.key === key);
+    if (col?.required) return true;
+    return visibleColumns.has(key);
+  };
+
+  const visibleColCount = PRODUCT_COLUMNS.filter((c) => isColVisible(c.key)).length;
 
   // Stock calculations
   const inventoryStockMap = useMemo(() => {
@@ -721,6 +785,16 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
               </button>
             )}
 
+            {/* Column visibility picker */}
+            <ColumnVisibilityMenu
+              columns={PRODUCT_COLUMNS}
+              visibleKeys={visibleColumns}
+              onToggleColumn={handleToggleColumn}
+              onShowAll={handleShowAllColumns}
+              onResetDefault={handleShowAllColumns}
+              align="right"
+            />
+
             {/* Download template - Only for admin/manager */}
             {!isReadOnly && (
               <button
@@ -775,8 +849,8 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
       {/* Products Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="overflow-x-auto overflow-y-auto max-h-[68vh] table-scrollbar">
-          <table className="w-full text-xs sm:text-sm text-left border-collapse">
-            <thead className="sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs shadow-xs border-b border-slate-200">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead className="sticky top-0 z-20 bg-slate-100 text-slate-800 font-bold text-xs shadow-xs border-b-2 border-slate-300">
               <tr>
                 <th className="p-3 w-10 text-center">
                   {!isReadOnly ? (
@@ -796,8 +870,10 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                     <span className="text-slate-300 text-xs">—</span>
                   )}
                 </th>
-                <th className="p-3 w-10 text-left">STT</th>
-                <th className="p-3 w-20 text-center whitespace-nowrap">Thứ tự</th>
+                <th className="p-3 w-10 text-center">STT</th>
+                {isColVisible('order') && (
+                  <th className="p-3 w-20 text-center whitespace-nowrap">Thứ tự</th>
+                )}
                 <th
                   onClick={() => handleHeaderSort('code')}
                   className="p-3 text-left cursor-pointer hover:bg-slate-200/80 transition-colors select-none"
@@ -816,24 +892,26 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                     )}
                   </div>
                 </th>
-                <th
-                  onClick={() => handleHeaderSort('reconciliationCode')}
-                  className="p-3 text-left cursor-pointer hover:bg-slate-200/80 transition-colors select-none whitespace-nowrap"
-                  title="Bấm để sắp xếp theo Mã đối chiếu"
-                >
-                  <div className="inline-flex items-center gap-1">
-                    <span>Mã đối chiếu</span>
-                    {sortField === 'reconciliationCode' ? (
-                      sortDirection === 'asc' ? (
-                        <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                {isColVisible('reconciliationCode') && (
+                  <th
+                    onClick={() => handleHeaderSort('reconciliationCode')}
+                    className="p-3 text-left cursor-pointer hover:bg-slate-200/80 transition-colors select-none whitespace-nowrap"
+                    title="Bấm để sắp xếp theo Mã đối chiếu"
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      <span>Mã đối chiếu</span>
+                      {sortField === 'reconciliationCode' ? (
+                        sortDirection === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                        ) : (
+                          <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                        )
                       ) : (
-                        <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
-                      )
-                    ) : (
-                      <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-                    )}
-                  </div>
-                </th>
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                    </div>
+                  </th>
+                )}
                 <th
                   onClick={() => handleHeaderSort('name')}
                   className="p-3 min-w-48 text-left cursor-pointer hover:bg-slate-200/80 transition-colors select-none"
@@ -852,40 +930,62 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                     )}
                   </div>
                 </th>
-                <th
-                  onClick={() => handleHeaderSort('category')}
-                  className="p-3 text-left cursor-pointer hover:bg-slate-200/80 transition-colors select-none"
-                  title="Bấm để sắp xếp theo Nhóm / Loại hàng hóa"
-                >
-                  <div className="inline-flex items-center gap-1">
-                    <span>Nhóm / Loại HH</span>
-                    {sortField === 'category' ? (
-                      sortDirection === 'asc' ? (
-                        <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                {isColVisible('category') && (
+                  <th
+                    onClick={() => handleHeaderSort('category')}
+                    className="p-3 text-left cursor-pointer hover:bg-slate-200/80 transition-colors select-none"
+                    title="Bấm để sắp xếp theo Nhóm / Loại hàng hóa"
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      <span>Nhóm / Loại HH</span>
+                      {sortField === 'category' ? (
+                        sortDirection === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                        ) : (
+                          <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                        )
                       ) : (
-                        <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
-                      )
-                    ) : (
-                      <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-                    )}
-                  </div>
-                </th>
-                <th className="p-3 text-left">ĐVT_Mua</th>
-                <th className="p-3 text-left">SL quy đổi</th>
-                <th className="p-3 text-left">ĐVT_Bán</th>
-                <th className="p-3 text-left">Thuế suất</th>
-                <th className="p-3 text-left bg-indigo-100 text-indigo-900">Tỷ suất lợi nhuận (%)</th>
-                <th className="p-3 text-left bg-blue-100 text-blue-900">Giá bán mặc định</th>
-                <th className="p-3 text-left bg-blue-100 text-blue-900">Biên độ (+/-)</th>
-                <th className="p-3 text-right bg-emerald-100 text-emerald-900 whitespace-nowrap">Tồn kho hiện tại</th>
-                <th className="p-3 text-right bg-emerald-200 text-emerald-950 whitespace-nowrap">Trị giá tồn kho hiện tại</th>
-                <th className="p-3 text-center">Thao tác</th>
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                    </div>
+                  </th>
+                )}
+                {isColVisible('purchaseUnit') && <th className="p-3 text-center">ĐVT_Mua</th>}
+                {isColVisible('conversionRate') && <th className="p-3 text-center">SL quy đổi</th>}
+                {isColVisible('saleUnit') && <th className="p-3 text-center">ĐVT_Bán</th>}
+                {isColVisible('vatRate') && <th className="p-3 text-center">Thuế suất</th>}
+                {isColVisible('profitMargin') && (
+                  <th className="p-3 text-right bg-indigo-100 text-indigo-950 border-x border-indigo-200/70 whitespace-nowrap">
+                    Tỷ suất lợi nhuận (%)
+                  </th>
+                )}
+                {isColVisible('defaultSalePrice') && (
+                  <th className="p-3 text-right bg-indigo-100 text-indigo-950 border-x border-indigo-200/70 whitespace-nowrap">
+                    Giá bán mặc định
+                  </th>
+                )}
+                {isColVisible('priceVariance') && (
+                  <th className="p-3 text-right bg-indigo-100 text-indigo-950 border-x border-indigo-200/70 whitespace-nowrap">
+                    Biên độ (+/-)
+                  </th>
+                )}
+                {isColVisible('currentStock') && (
+                  <th className="p-3 text-right bg-emerald-100 text-emerald-950 border-x border-emerald-200/70 whitespace-nowrap">
+                    Tồn kho hiện tại
+                  </th>
+                )}
+                {isColVisible('inventoryValue') && (
+                  <th className="p-3 text-right bg-emerald-100 text-emerald-950 border-x border-emerald-200/70 whitespace-nowrap">
+                    Trị giá tồn kho hiện tại
+                  </th>
+                )}
+                {isColVisible('actions') && <th className="p-3 text-center">Thao tác</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 text-xs text-slate-800">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={17} className="p-12 text-center text-slate-400">
+                  <td colSpan={visibleColCount} className="p-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <Package className="w-8 h-8 text-slate-300" />
                       <p className="font-semibold text-slate-600">
@@ -943,157 +1043,211 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                           <span className="text-slate-300 text-xs">—</span>
                         )}
                       </td>
-                      <td className="p-3 text-center text-slate-400">{idx + 1}</td>
-                      <td className="p-2 text-center whitespace-nowrap">
-                        {!isReadOnly ? (
-                          <div className="inline-flex items-center justify-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => handleMoveProduct(p, 'up')}
-                              disabled={idx === 0}
-                              className={`p-1 rounded cursor-pointer transition-colors ${
-                                idx === 0
-                                  ? 'text-slate-200 cursor-not-allowed'
-                                  : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
-                              }`}
-                              title="Di chuyển lên trên"
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveProduct(p, 'down')}
-                              disabled={idx === filteredProducts.length - 1}
-                              className={`p-1 rounded cursor-pointer transition-colors ${
-                                idx === filteredProducts.length - 1
-                                  ? 'text-slate-200 cursor-not-allowed'
-                                  : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
-                              }`}
-                              title="Di chuyển xuống dưới"
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            </button>
-                            <span
-                              className="p-1 text-slate-300 hover:text-slate-600 cursor-grab active:cursor-grabbing"
-                              title="Kéo thả dòng này để thay đổi thứ tự sản phẩm"
-                            >
-                              <GripVertical className="w-3.5 h-3.5" />
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 text-xs font-mono">{idx + 1}</span>
-                        )}
-                      </td>
+                      <td className="p-3 text-center text-slate-500 font-mono">{idx + 1}</td>
+                      {isColVisible('order') && (
+                        <td className="p-2 text-center whitespace-nowrap">
+                          {!isReadOnly ? (
+                            <div className="inline-flex items-center justify-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleMoveProduct(p, 'up')}
+                                disabled={idx === 0}
+                                className={`p-1 rounded cursor-pointer transition-colors ${
+                                  idx === 0
+                                    ? 'text-slate-200 cursor-not-allowed'
+                                    : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
+                                }`}
+                                title="Di chuyển lên trên"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveProduct(p, 'down')}
+                                disabled={idx === filteredProducts.length - 1}
+                                className={`p-1 rounded cursor-pointer transition-colors ${
+                                  idx === filteredProducts.length - 1
+                                    ? 'text-slate-200 cursor-not-allowed'
+                                    : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
+                                }`}
+                                title="Di chuyển xuống dưới"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <span
+                                className="p-1 text-slate-300 hover:text-slate-600 cursor-grab active:cursor-grabbing"
+                                title="Kéo thả dòng này để thay đổi thứ tự sản phẩm"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 text-xs font-mono">{idx + 1}</span>
+                          )}
+                        </td>
+                      )}
                       <td className={`p-3 font-mono font-bold ${stock < 0 ? 'text-red-600' : 'text-indigo-700'}`}>{p.code}</td>
-                      <td className="p-3 font-mono text-slate-700 whitespace-nowrap">{p.reconciliationCode || '—'}</td>
+                      {isColVisible('reconciliationCode') && (
+                        <td className="p-3 font-mono text-slate-700 whitespace-nowrap">{p.reconciliationCode || '—'}</td>
+                      )}
                       <td className={`p-3 font-semibold ${stock < 0 ? 'text-red-600' : 'text-slate-900'}`}>{p.name}</td>
-                      <td className="p-3 text-slate-600">{p.category}</td>
-                      <td className="p-3 text-center text-slate-700">{p.purchaseUnit}</td>
-                      <td className="p-3 text-center font-bold text-slate-800">
-                        {p.conversionRate ?? 1}
-                      </td>
-                      <td className="p-3 text-center font-medium text-slate-700">{p.saleUnit}</td>
-                      <td className="p-3 text-center text-slate-700">{p.vatRate}%</td>
-                      <td className={`p-3 text-right font-black ${
-                        (p.profitMargin ?? 0) < 0
-                          ? 'bg-rose-50 text-rose-700 font-bold'
-                          : 'bg-indigo-50/40 text-indigo-800'
-                      }`}>
-                        {p.profitMargin}%
-                      </td>
-                      <td className="p-3 text-right bg-blue-50/30 font-bold text-slate-900">
-                        {p.defaultSalePrice !== undefined && p.defaultSalePrice !== null
-                          ? formatNumber(p.defaultSalePrice) + ' ₫'
-                          : '—'}
-                      </td>
-                      <td className="p-3 text-right bg-blue-50/30 font-semibold text-indigo-700">
-                        {p.priceVariance ? '±' + formatNumber(p.priceVariance) + ' ₫' : '—'}
-                      </td>
-                      <td className={`p-3 text-right font-black whitespace-nowrap ${
-                        stock < 0
-                          ? 'text-red-600 bg-red-50/80 border border-red-200 rounded'
-                          : 'text-emerald-700 bg-emerald-50/40'
-                      }`}>
-                        {formatNumber(stock)} {p.saleUnit}
-                      </td>
-                      <td className={`p-3 text-right font-bold tabular-nums whitespace-nowrap ${
-                        stock < 0
-                          ? 'text-red-600 bg-red-50/40'
-                          : inventoryValue > 0
-                          ? 'text-emerald-900 bg-emerald-50/60'
-                          : 'text-slate-400 bg-slate-50/30'
-                      }`}>
-                        {formatCurrency(inventoryValue)}
-                      </td>
-                      <td className="p-3 text-center">
-                        {isReadOnly ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingProduct(p);
-                              setIsModalOpen(true);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer text-xs font-semibold border border-slate-200"
-                            title="Xem chi tiết hàng hóa"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Xem</span>
-                          </button>
-                        ) : (
-                          <div className="flex items-center justify-center gap-1">
+                      {isColVisible('category') && (
+                        <td className="p-3 text-slate-600">{p.category}</td>
+                      )}
+                      {isColVisible('purchaseUnit') && (
+                        <td className="p-3 text-center text-slate-700">{p.purchaseUnit}</td>
+                      )}
+                      {isColVisible('conversionRate') && (
+                        <td className="p-3 text-center font-bold text-slate-800">
+                          {p.conversionRate ?? 1}
+                        </td>
+                      )}
+                      {isColVisible('saleUnit') && (
+                        <td className="p-3 text-center font-medium text-slate-700">{p.saleUnit}</td>
+                      )}
+                      {isColVisible('vatRate') && (
+                        <td className="p-3 text-center text-slate-700">{p.vatRate}%</td>
+                      )}
+                      {isColVisible('profitMargin') && (
+                        <td
+                          className={`p-3 text-right font-bold tabular-nums bg-indigo-50/45 border-x border-indigo-100/80 ${
+                            (p.profitMargin ?? 0) < 0 ? 'text-rose-700' : 'text-indigo-950'
+                          }`}
+                        >
+                          {p.profitMargin}%
+                        </td>
+                      )}
+                      {isColVisible('defaultSalePrice') && (
+                        <td className="p-3 text-right font-bold tabular-nums bg-indigo-50/45 border-x border-indigo-100/80 text-indigo-950 whitespace-nowrap">
+                          {p.defaultSalePrice !== undefined && p.defaultSalePrice !== null
+                            ? formatNumber(p.defaultSalePrice) + ' ₫'
+                            : '—'}
+                        </td>
+                      )}
+                      {isColVisible('priceVariance') && (
+                        <td className="p-3 text-right font-semibold tabular-nums bg-indigo-50/45 border-x border-indigo-100/80 text-indigo-950 whitespace-nowrap">
+                          {p.priceVariance ? '±' + formatNumber(p.priceVariance) + ' ₫' : '—'}
+                        </td>
+                      )}
+                      {isColVisible('currentStock') && (
+                        <td
+                          className={`p-3 text-right font-bold tabular-nums whitespace-nowrap border-x border-emerald-100/80 ${
+                            stock < 0
+                              ? 'text-rose-700 bg-rose-50/70'
+                              : 'text-emerald-950 bg-emerald-50/45'
+                          }`}
+                        >
+                          {formatNumber(stock)} {p.saleUnit}
+                        </td>
+                      )}
+                      {isColVisible('inventoryValue') && (
+                        <td
+                          className={`p-3 text-right font-bold tabular-nums whitespace-nowrap border-x border-emerald-100/80 ${
+                            stock < 0
+                              ? 'text-rose-700 bg-rose-50/70'
+                              : inventoryValue > 0
+                              ? 'text-emerald-950 bg-emerald-50/45'
+                              : 'text-slate-500 bg-emerald-50/45'
+                          }`}
+                        >
+                          {formatCurrency(inventoryValue)}
+                        </td>
+                      )}
+                      {isColVisible('actions') && (
+                        <td className="p-3 text-center">
+                          {isReadOnly ? (
                             <button
                               type="button"
                               onClick={() => {
                                 setEditingProduct(p);
                                 setIsModalOpen(true);
                               }}
-                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer"
-                              title="Sửa hàng hóa"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer text-xs font-semibold border border-slate-200"
+                              title="Xem chi tiết hàng hóa"
                             >
-                              <Edit className="w-4 h-4" />
+                              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                              <span>Xem</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const ok = await confirm({
-                                  title: 'Xác nhận xóa hàng hóa',
-                                  message: `Bạn có chắc chắn muốn xóa sản phẩm "${p.name}" (Mã: ${p.code})?`,
-                                  confirmText: 'Xóa hàng hóa',
-                                  type: 'danger',
-                                });
-                                if (ok) {
-                                  onDeleteProduct(p.id);
-                                }
-                              }}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                              title="Xóa hàng hóa"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
-                      </td>
+                          ) : (
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingProduct(p);
+                                  setIsModalOpen(true);
+                                }}
+                                className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer"
+                                title="Sửa hàng hóa"
+                              >
+                                <Edit className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await confirm({
+                                    title: 'Xác nhận xóa hàng hóa',
+                                    message: `Bạn có chắc chắn muốn xóa sản phẩm "${p.name}" (Mã: ${p.code})?`,
+                                    confirmText: 'Xóa hàng hóa',
+                                    type: 'danger',
+                                  });
+                                  if (ok) {
+                                    onDeleteProduct(p.id);
+                                  }
+                                }}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                title="Xóa hàng hóa"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })
               )}
             </tbody>
-            {filteredProducts.length > 0 && (
-              <tfoot className="sticky bottom-0 z-20 bg-slate-100 font-bold text-slate-800 border-t-2 border-slate-300 shadow-[0_-2px_6px_-1px_rgba(0,0,0,0.06)]">
-                <tr>
-                  <td colSpan={14} className="p-3 text-right uppercase tracking-wider text-xs font-black text-slate-700">
-                    Tổng cộng ({filteredProducts.length} sản phẩm):
-                  </td>
-                  <td className="p-3 text-right font-black text-emerald-800 whitespace-nowrap bg-emerald-100">
-                    {formatNumber(inventoryTotals.totalStock)} (Tổng SL)
-                  </td>
-                  <td className="p-3 text-right font-black text-emerald-900 whitespace-nowrap bg-emerald-200 text-sm">
-                    {formatCurrency(inventoryTotals.totalValue)}
-                  </td>
-                  <td className="p-3"></td>
-                </tr>
-              </tfoot>
-            )}
+            {filteredProducts.length > 0 && (() => {
+              const leadingKeys = [
+                'select',
+                'stt',
+                'order',
+                'code',
+                'reconciliationCode',
+                'name',
+                'category',
+                'purchaseUnit',
+                'conversionRate',
+                'saleUnit',
+                'vatRate',
+                'profitMargin',
+                'defaultSalePrice',
+                'priceVariance',
+              ];
+              const leadingVisibleCount = leadingKeys.filter((k) => isColVisible(k)).length;
+              return (
+                <tfoot className="sticky bottom-0 z-20 bg-slate-200/95 font-bold text-slate-900 text-xs border-t-2 border-slate-400 shadow-[0_-2px_8px_rgba(15,23,42,0.08)]">
+                  <tr>
+                    <td
+                      colSpan={leadingVisibleCount}
+                      className="p-3 text-right uppercase tracking-wider font-bold text-slate-800"
+                    >
+                      Tổng cộng ({filteredProducts.length} sản phẩm):
+                    </td>
+                    {isColVisible('currentStock') && (
+                      <td className="p-3 bg-emerald-100/70 border-x border-emerald-200/70"></td>
+                    )}
+                    {isColVisible('inventoryValue') && (
+                      <td className="p-3 text-right font-mono font-bold text-emerald-950 whitespace-nowrap bg-emerald-100/70 border-x border-emerald-200/70">
+                        {formatCurrency(inventoryTotals.totalValue)}
+                      </td>
+                    )}
+                    {isColVisible('actions') && <td className="p-3"></td>}
+                  </tr>
+                </tfoot>
+              );
+            })()}
           </table>
         </div>
       </div>

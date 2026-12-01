@@ -10,6 +10,7 @@ interface ExitConfirmModalProps {
   onConfirmSyncAndExit: () => Promise<void>;
   data: AppData;
   isSyncing: boolean;
+  isPushBlocked?: boolean;
 }
 
 export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
@@ -19,6 +20,7 @@ export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
   onConfirmSyncAndExit,
   data,
   isSyncing,
+  isPushBlocked = false,
 }) => {
   const [internalSyncing, setInternalSyncing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -104,6 +106,14 @@ export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
                 <span>Đang dùng CSDL mẫu (Demo) - tính năng đồng bộ sẽ được bỏ qua.</span>
               </div>
             )}
+            {!data.isDemo && isPushBlocked && (
+              <div className="pt-1 text-amber-700 font-sans font-bold flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>
+                  Chưa nạp xong dữ liệu từ Google Sheets nên tạm khóa "Đồng bộ & Thoát". Bạn có thể chọn "Thoát không đồng bộ" để tránh ghi đè dữ liệu.
+                </span>
+              </div>
+            )}
           </div>
 
           {errorMessage && (
@@ -138,9 +148,9 @@ export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
 
             <button
               type="button"
-              disabled={isBusy || data.isDemo}
+              disabled={isBusy || data.isDemo || isPushBlocked}
               onClick={handleSyncAndExit}
-              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md transition-colors cursor-pointer disabled:opacity-50"
+              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isBusy ? (
                 <>

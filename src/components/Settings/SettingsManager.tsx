@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AppData, AppSettings, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings, UiTheme } from '../../types';
+import { AppData, AppSettings, InitialSheetLoadStatus, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings, UiTheme } from '../../types';
 import { syncDataToGoogleSheets, loadDataFromGoogleSheets, getAccessToken, googleSignIn } from '../../services/googleDriveSheets';
 import { DEFAULT_ORDER_CODE_RULES, formatOrderCode } from '../../services/orderCodeService';
 import {
@@ -52,6 +52,10 @@ interface SettingsManagerProps {
   autoSyncEnabled?: boolean;
   onToggleAutoSync?: (enabled: boolean) => void;
   isAutoSyncing?: boolean;
+  isPushBlocked?: boolean;
+  initialSheetLoadStatus?: InitialSheetLoadStatus;
+  initialSheetLoadMessage?: string | null;
+  onRetryInitialPull?: () => void;
 }
 
 export const SettingsManager: React.FC<SettingsManagerProps> = ({
@@ -66,6 +70,10 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
   autoSyncEnabled = true,
   onToggleAutoSync,
   isAutoSyncing = false,
+  isPushBlocked = false,
+  initialSheetLoadStatus = 'idle',
+  initialSheetLoadMessage,
+  onRetryInitialPull,
 }) => {
   const confirm = useConfirm();
   const [form, setForm] = useState<AppSettings>({ ...data.settings });
@@ -430,6 +438,15 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       return;
     }
 
+    if (isPushBlocked) {
+      setSyncErrorMsg(
+        initialSheetLoadStatus === 'loading'
+          ? 'Đang nạp dữ liệu từ Google Sheets vào phần mềm. Không thể đẩy dữ liệu lên khi chưa nạp xong!'
+          : 'Chưa nạp xong dữ liệu từ Google Sheets! Hệ thống đang tạm khóa chức năng đẩy dữ liệu lên cho đến khi nạp thành công.'
+      );
+      return;
+    }
+
     try {
       setIsSyncing(true);
       setSyncSuccessMsg(null);
@@ -749,15 +766,27 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={isSyncing || data.isDemo}
+                  disabled={isSyncing || data.isDemo || isPushBlocked}
                   onClick={() => (onOpenSyncModal ? onOpenSyncModal('push') : handleSyncToDrive())}
                   className={`flex items-center gap-2 px-4 py-2.5 font-bold text-xs sm:text-sm transition-all ${
-                    data.isDemo ? themeStyles.pushBtnDisabled : themeStyles.pushBtnActive
+                    data.isDemo || isPushBlocked ? themeStyles.pushBtnDisabled : themeStyles.pushBtnActive
                   }`}
-                  title={data.isDemo ? 'Khóa đồng bộ vì đang dùng dữ liệu mẫu Demo' : 'Chọn CSDL và Đẩy dữ liệu lên Google Sheets'}
+                  title={
+                    data.isDemo
+                      ? 'Khóa đồng bộ vì đang dùng dữ liệu mẫu Demo'
+                      : isPushBlocked
+                      ? 'Tạm khóa đẩy lên vì chưa nạp xong dữ liệu từ Google Sheets'
+                      : 'Chọn CSDL và Đẩy dữ liệu lên Google Sheets'
+                  }
                 >
-                  <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-                  <span>Đẩy dữ liệu lên Google Sheets</span>
+                  {isPushBlocked ? (
+                    <Lock className="w-4 h-4" />
+                  ) : (
+                    <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                  )}
+                  <span>
+                    {isPushBlocked ? 'Đẩy dữ liệu lên Google Sheets (Đang khóa)' : 'Đẩy dữ liệu lên Google Sheets'}
+                  </span>
                 </button>
 
                 <button
@@ -783,6 +812,32 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                       CẢNH BÁO: ĐANG SỬ DỤNG DỮ LIỆU MẪU (DEMO)
                     </span>
                     Hệ thống không cho phép đồng bộ dữ liệu mẫu lên Google Sheets để tránh ghi đè dữ liệu thật. Vui lòng tạo CSDL mới hoặc kết nối CSDL thực tế ở cửa sổ đăng nhập.
+                  </div>
+                </div>
+              )}
+
+              {!data.isDemo && isPushBlocked && (
+                <div className={themeStyles.demoAlert}>
+                  <Lock className={themeStyles.demoIcon} />
+                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className={themeStyles.demoTitle}>
+                        {initialSheetLoadStatus === 'loading'
+                          ? 'ĐANG NẠP DỮ LIỆU TỪ GOOGLE SHEETS'
+                          : 'CHƯA NẠP XONG DỮ LIỆU TỪ GOOGLE SHEETS'}
+                      </span>
+                      {initialSheetLoadMessage ||
+                        'Chức năng đồng bộ đẩy dữ liệu lên Google Sheets đang tạm khóa cho đến khi nạp xong dữ liệu từ Google Sheets vào phần mềm.'}
+                    </div>
+                    {onRetryInitialPull && initialSheetLoadStatus !== 'loading' && (
+                      <button
+                        type="button"
+                        onClick={onRetryInitialPull}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-800 font-bold text-xs hover:bg-rose-50 shrink-0 cursor-pointer"
+                      >
+                        Nạp lại ngay
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

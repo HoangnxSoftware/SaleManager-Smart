@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { MainTab } from './Sidebar';
-import { AppUser, UiTheme } from '../../types';
+import { AppUser, InitialSheetLoadStatus, UiTheme } from '../../types';
 import {
   ShoppingCart,
   Package,
@@ -42,6 +42,8 @@ interface MobileNavProps {
   lastSyncedAt?: string;
   spreadsheetId?: string;
   currentDeviceName?: string;
+  isPushBlocked?: boolean;
+  initialSheetLoadStatus?: InitialSheetLoadStatus;
   onManualReset?: () => void;
   onManualPush?: () => void;
   onManualPull?: () => void;
@@ -67,6 +69,8 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   lastSyncedAt,
   spreadsheetId,
   currentDeviceName = 'Thiết bị này',
+  isPushBlocked = false,
+  initialSheetLoadStatus = 'idle',
   onManualReset,
   onManualPush,
   onManualPull,
@@ -80,14 +84,14 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   const mainTabs = [
     {
       id: 'sales' as MainTab,
-      label: 'Bán hàng',
+      label: 'Bán hàng (Đầu ra)',
       icon: ShoppingCart,
       badge: ordersCount > 0 ? ordersCount : undefined,
       allowed: true,
     },
     {
       id: 'inventory' as MainTab,
-      label: 'Kho hàng',
+      label: 'Nhập hàng (Đầu vào)',
       icon: Package,
       badge: purchasesCount > 0 ? purchasesCount : undefined,
       allowed: currentUser.role !== 'salesperson',
@@ -243,6 +247,8 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                           isDemo={isDemo}
                           currentDeviceName={currentDeviceName}
                           uiTheme={uiTheme}
+                          isPushBlocked={isPushBlocked}
+                          initialSheetLoadStatus={initialSheetLoadStatus}
                           onManualReset={() => {
                             setIsMoreMenuOpen(false);
                             onManualReset();

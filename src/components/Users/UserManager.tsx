@@ -49,7 +49,7 @@ interface RbacCategory {
 const RBAC_MATRIX_CATEGORIES: RbacCategory[] = [
   {
     id: 'sales',
-    title: '1. Bán hàng & Quản lý Đơn hàng',
+    title: '1. Bán hàng (Đầu ra) & Quản lý Đơn hàng',
     features: [
       {
         feature: 'Tạo đơn hàng mới & Xem danh sách đơn',
@@ -128,11 +128,11 @@ const RBAC_MATRIX_CATEGORIES: RbacCategory[] = [
   },
   {
     id: 'inventory',
-    title: '2. Kho hàng & Nhà cung cấp',
+    title: '2. Nhập hàng (Đầu vào) & Nhà cung cấp',
     features: [
       {
-        feature: 'Truy cập thẻ Kho hàng',
-        description: 'Xem tồn kho, phiếu nhập hàng và lịch sử nhập kho',
+        feature: 'Truy cập thẻ Nhập hàng (Đầu vào)',
+        description: 'Xem tồn kho, danh sách phiếu nhập và chi tiết nhập hàng',
         admin: 'full',
         manager: 'full',
         salesperson: 'denied',
