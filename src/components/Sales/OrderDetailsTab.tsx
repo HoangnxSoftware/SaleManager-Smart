@@ -17,7 +17,11 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
-  AlertTriangle
+  AlertTriangle,
+  Receipt,
+  Wallet,
+  Percent,
+  Calculator
 } from 'lucide-react';
 
 const ORDER_DETAIL_COLUMNS: ColumnOption[] = [
@@ -661,6 +665,117 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                 {preset.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Row 3: 4 Ô thống kê theo Từ ngày - Đến ngày */}
+        <div
+          className={`pt-3 border-t space-y-2 ${
+            isEnterprise ? 'border-[#E5E5EA]' : 'border-slate-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span className="font-semibold text-slate-600">
+              Thống kê theo khoảng thời gian:{' '}
+              <span className={isEnterprise ? 'text-[#007AFF] font-bold' : 'text-blue-700 font-bold'}>
+                {startDate && endDate
+                  ? `${formatDate(startDate)} → ${formatDate(endDate)}`
+                  : startDate
+                  ? `Từ ${formatDate(startDate)}`
+                  : endDate
+                  ? `Đến ${formatDate(endDate)}`
+                  : 'Tất cả thời gian'}
+              </span>
+            </span>
+            <span className="text-[11px] text-slate-400">
+              (Không tính đơn đã hủy)
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            {/* 1. Tổng số đơn hàng */}
+            <div
+              className={`px-3.5 py-2.5 border transition-colors ${
+                isEnterprise
+                  ? 'rounded-lg bg-[#F5F9FF] border-[#D0E2FF]'
+                  : 'rounded-xl bg-blue-50/75 border-blue-200/90 shadow-2xs'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-blue-700 uppercase tracking-wide truncate">
+                  Tổng số đơn hàng
+                </span>
+                <div className="p-1.5 rounded-lg bg-blue-100/80 text-blue-700 shrink-0">
+                  <Receipt className="w-3.5 h-3.5" />
+                </div>
+              </div>
+              <div className="mt-1 text-base sm:text-lg font-extrabold text-blue-950 tabular-nums leading-tight">
+                {formatNumber(kpiStats.orderCount)} <span className="text-xs font-semibold text-blue-700">đơn</span>
+              </div>
+            </div>
+
+            {/* 2. Tổng tiền thanh toán */}
+            <div
+              className={`px-3.5 py-2.5 border transition-colors ${
+                isEnterprise
+                  ? 'rounded-lg bg-[#F2FBF5] border-[#C6EBD2]'
+                  : 'rounded-xl bg-emerald-50/75 border-emerald-200/90 shadow-2xs'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide truncate">
+                  Tổng tiền thanh toán
+                </span>
+                <div className="p-1.5 rounded-lg bg-emerald-100/80 text-emerald-700 shrink-0">
+                  <Wallet className="w-3.5 h-3.5" />
+                </div>
+              </div>
+              <div className="mt-1 text-base sm:text-lg font-extrabold text-emerald-950 font-mono tabular-nums leading-tight truncate" title={formatCurrency(kpiStats.totalPaymentSum)}>
+                {formatCurrency(kpiStats.totalPaymentSum)}
+              </div>
+            </div>
+
+            {/* 3. Tổng thuế GTGT */}
+            <div
+              className={`px-3.5 py-2.5 border transition-colors ${
+                isEnterprise
+                  ? 'rounded-lg bg-[#FFFBEB] border-[#FDE68A]'
+                  : 'rounded-xl bg-amber-50/75 border-amber-200/90 shadow-2xs'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wide truncate">
+                  Tổng thuế GTGT
+                </span>
+                <div className="p-1.5 rounded-lg bg-amber-100/90 text-amber-800 shrink-0">
+                  <Percent className="w-3.5 h-3.5" />
+                </div>
+              </div>
+              <div className="mt-1 text-base sm:text-lg font-extrabold text-amber-950 font-mono tabular-nums leading-tight truncate" title={formatCurrency(kpiStats.totalVatSum)}>
+                {formatCurrency(kpiStats.totalVatSum)}
+              </div>
+            </div>
+
+            {/* 4. Tổng Giá trị trước thuế */}
+            <div
+              className={`px-3.5 py-2.5 border transition-colors ${
+                isEnterprise
+                  ? 'rounded-lg bg-[#F5F7FF] border-[#D8DDFD]'
+                  : 'rounded-xl bg-indigo-50/75 border-indigo-200/90 shadow-2xs'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-indigo-700 uppercase tracking-wide truncate">
+                  Tổng Giá trị trước thuế
+                </span>
+                <div className="p-1.5 rounded-lg bg-indigo-100/80 text-indigo-700 shrink-0">
+                  <Calculator className="w-3.5 h-3.5" />
+                </div>
+              </div>
+              <div className="mt-1 text-base sm:text-lg font-extrabold text-indigo-950 font-mono tabular-nums leading-tight truncate" title={formatCurrency(kpiStats.totalPreTaxSum)}>
+                {formatCurrency(kpiStats.totalPreTaxSum)}
+              </div>
+            </div>
           </div>
         </div>
       </div>
