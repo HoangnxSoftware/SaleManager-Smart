@@ -71,6 +71,7 @@ export const BatchRegenerateOrderCodeModal: React.FC<BatchRegenerateOrderCodeMod
   const [mode, setMode] = useState<'apply_rule' | 'auto_match'>('apply_rule');
   const [selectedRuleId, setSelectedRuleId] = useState<string>(initialRule?.id || '');
   const [strategy, setStrategy] = useState<'continue' | 'resequence_all'>('continue');
+  const [autoAssignStatusCodes, setAutoAssignStatusCodes] = useState<boolean>(true);
 
   const rawTargetOrders = useMemo(() => {
     if (scope === 'selected') {
@@ -110,11 +111,12 @@ export const BatchRegenerateOrderCodeModal: React.FC<BatchRegenerateOrderCodeMod
       mode,
       selectedRuleId,
       strategy,
+      autoAssignStatusCodes,
     });
 
     if (isAdmin) return results;
     return results.filter((r) => r.order.deliveryStatus !== 'completed');
-  }, [orders, eligibleTargetIdSet, rulesList, mode, selectedRuleId, strategy, isAdmin]);
+  }, [orders, eligibleTargetIdSet, rulesList, mode, selectedRuleId, strategy, autoAssignStatusCodes, isAdmin]);
 
   const changedCount = useMemo(
     () => previewResults.filter((r) => r.changed).length,
@@ -371,6 +373,18 @@ export const BatchRegenerateOrderCodeModal: React.FC<BatchRegenerateOrderCodeMod
             </div>
           </div>
 
+          <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-yellow-50/90 border border-yellow-300 text-xs text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoAssignStatusCodes}
+              onChange={(e) => setAutoAssignStatusCodes(e.target.checked)}
+              className="rounded border-yellow-400 text-blue-600 focus:ring-blue-500 cursor-pointer"
+            />
+            <span>
+              Tự động đánh lại mã đặc biệt cho đơn <strong className="text-yellow-900">Không giao được</strong> (<span className="font-mono font-bold text-yellow-900">KGD-YYMMDD-STT</span>) và đơn <strong className="text-rose-700">Đã hủy</strong> (<span className="font-mono font-bold text-rose-700">HUY-YYMMDD-STT</span>)
+            </span>
+          </label>
+
           {skippedCompletedCount > 0 && (
             <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
               <Lock className="w-4 h-4 text-amber-600 shrink-0" />
@@ -419,7 +433,15 @@ export const BatchRegenerateOrderCodeModal: React.FC<BatchRegenerateOrderCodeMod
                   {previewResults.map((res, idx) => (
                     <tr
                       key={res.order.id}
-                      className={res.changed ? 'bg-blue-50/30 hover:bg-blue-50/60' : 'hover:bg-slate-50'}
+                      className={
+                        res.order.deliveryStatus === 'undeliverable'
+                          ? 'bg-yellow-50/90 hover:bg-yellow-100/80 border-l-4 border-l-yellow-500'
+                          : res.order.deliveryStatus === 'cancelled'
+                          ? 'bg-rose-50/50 hover:bg-rose-50/80 border-l-4 border-l-rose-400'
+                          : res.changed
+                          ? 'bg-blue-50/30 hover:bg-blue-50/60'
+                          : 'hover:bg-slate-50'
+                      }
                     >
                       <td className="p-2.5 text-center font-mono text-slate-400">{idx + 1}</td>
                       <td className="p-2.5 whitespace-nowrap text-slate-600">
@@ -455,7 +477,19 @@ export const BatchRegenerateOrderCodeModal: React.FC<BatchRegenerateOrderCodeMod
                           {res.newCode}
                         </span>
                       </td>
-                      <td className="p-2.5 text-[11px] text-slate-600">{res.ruleName}</td>
+                      <td className="p-2.5 text-[11px] text-slate-600">
+                        {res.order.deliveryStatus === 'undeliverable' ? (
+                          <span className="inline-block px-2 py-0.5 rounded bg-yellow-100 text-yellow-900 border border-yellow-300 font-semibold">
+                            {res.ruleName}
+                          </span>
+                        ) : res.order.deliveryStatus === 'cancelled' ? (
+                          <span className="inline-block px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 font-semibold">
+                            {res.ruleName}
+                          </span>
+                        ) : (
+                          res.ruleName
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

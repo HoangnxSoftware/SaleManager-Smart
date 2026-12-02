@@ -309,6 +309,7 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
         (o) =>
           (o.customerId === c.id || (o.customerCode && o.customerCode.trim().toLowerCase() === c.code.trim().toLowerCase())) &&
           o.deliveryStatus !== 'cancelled' &&
+          o.deliveryStatus !== 'undeliverable' &&
           (!startDate || o.orderDate >= startDate) &&
           (!endDate || o.orderDate <= endDate)
       );
@@ -481,7 +482,8 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
         (o) =>
           (o.customerId === selectedEntityId ||
             (o.customerCode && o.customerCode.trim().toLowerCase() === selectedEntity.code.trim().toLowerCase())) &&
-          o.deliveryStatus !== 'cancelled'
+          o.deliveryStatus !== 'cancelled' &&
+          o.deliveryStatus !== 'undeliverable'
       );
       custOrders.forEach((o) => {
         timeline.push({
@@ -590,7 +592,8 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
         (o) =>
           (o.customerId === entityId ||
             (o.customerCode && o.customerCode.trim().toLowerCase() === entity.code.trim().toLowerCase())) &&
-          o.deliveryStatus !== 'cancelled'
+          o.deliveryStatus !== 'cancelled' &&
+          o.deliveryStatus !== 'undeliverable'
       );
       custOrders.forEach((o) => {
         timeline.push({

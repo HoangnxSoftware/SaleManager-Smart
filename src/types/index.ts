@@ -75,7 +75,7 @@ export interface OrderItem {
 }
 
 export type PaymentMethod = 'cash' | 'transfer' | 'card' | 'debt_offset';
-export type DeliveryStatus = 'pending' | 'delivering' | 'completed' | 'cancelled';
+export type DeliveryStatus = 'pending' | 'delivering' | 'completed' | 'undeliverable' | 'cancelled';
 
 export interface Order {
   id: string;

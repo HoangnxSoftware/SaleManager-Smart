@@ -1408,7 +1408,17 @@ export async function loadDataFromGoogleSheets(
       const paid = Number(r[idxPaid] !== undefined ? r[idxPaid] : r[11]) || 0;
       const debt = Number(r[idxDebt] !== undefined ? r[idxDebt] : r[12]) || 0;
       const pMethod = parsePaymentMethod(r[idxMethod] !== undefined ? r[idxMethod] : r[13]);
-      const dStatus = ((r[idxStatus] !== undefined ? r[idxStatus] : r[14]) || 'pending') as any;
+      const rawStatusStr = String((r[idxStatus] !== undefined ? r[idxStatus] : r[14]) || 'pending').trim().toLowerCase();
+      const dStatus: any =
+        rawStatusStr === 'undeliverable' || rawStatusStr.includes('không giao được') || rawStatusStr.includes('kgd')
+          ? 'undeliverable'
+          : rawStatusStr === 'cancelled' || rawStatusStr.includes('đã hủy') || rawStatusStr.includes('hủy')
+          ? 'cancelled'
+          : rawStatusStr === 'completed' || rawStatusStr.includes('hoàn thành')
+          ? 'completed'
+          : rawStatusStr === 'delivering' || rawStatusStr.includes('đang giao')
+          ? 'delivering'
+          : 'pending';
       const createdByName = idxCreatedByName !== -1 && r[idxCreatedByName] ? String(r[idxCreatedByName]).trim() : '';
       const createdById = idxCreatedById !== -1 && r[idxCreatedById] ? String(r[idxCreatedById]).trim() : '';
       const updatedByName = idxUpdatedByName !== -1 && r[idxUpdatedByName] ? String(r[idxUpdatedByName]).trim() : '';

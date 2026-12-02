@@ -328,7 +328,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
     const uniqueOrderIds = new Set<string>();
 
     flattenedRows.forEach((r) => {
-      if (r.order.deliveryStatus === 'cancelled') return;
+      if (r.order.deliveryStatus === 'cancelled' || r.order.deliveryStatus === 'undeliverable') return;
 
       totalQuantity += r.item.quantity || 0;
       totalPreTaxSum += r.item.subtotal || 0;
@@ -946,20 +946,23 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                   const orderBorderClass = isFirstRow && idx > 0 ? 'border-t-2 border-slate-300' : '';
 
                   const isCancelled = order.deliveryStatus === 'cancelled';
+                  const isUndeliverable = order.deliveryStatus === 'undeliverable';
                   const normalizedCode = String(order.orderCode || '').trim().toUpperCase();
                   const isDupOrderCode = Boolean(normalizedCode && duplicateOrderCodes.has(normalizedCode));
 
                   return (
                     <tr
                       key={row.rowId}
-                      className={`hover:bg-blue-50/40 transition-colors ${orderBorderClass} ${
-                        isCancelled
-                          ? 'bg-slate-50/80 opacity-75 border-l-4 border-l-rose-400'
+                      className={`transition-colors ${orderBorderClass} ${
+                        isUndeliverable
+                          ? 'bg-yellow-50/90 hover:bg-yellow-100/80 border-l-4 border-l-yellow-500'
+                          : isCancelled
+                          ? 'bg-slate-50/80 opacity-75 border-l-4 border-l-rose-400 hover:bg-slate-100/80'
                           : isDupOrderCode
                           ? 'bg-rose-50/50 hover:bg-rose-100/50 border-l-4 border-l-rose-600'
                           : isFirstRow
-                          ? 'bg-white'
-                          : 'bg-slate-50/20'
+                          ? 'bg-white hover:bg-blue-50/40'
+                          : 'bg-slate-50/20 hover:bg-blue-50/40'
                       }`}
                     >
                       {/* STT */}
@@ -975,7 +978,9 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                               type="button"
                               onClick={() => onViewOrder(order)}
                               className={`hover:underline cursor-pointer ${
-                                isCancelled
+                                isUndeliverable
+                                  ? 'line-through text-yellow-800 hover:text-yellow-950'
+                                  : isCancelled
                                   ? 'line-through text-slate-500 hover:text-slate-700'
                                   : isDupOrderCode
                                   ? 'text-rose-700 hover:text-rose-900'
@@ -994,6 +999,11 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                                 Trùng mã đơn
                               </span>
                             )}
+                            {isUndeliverable && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-200 text-yellow-950 border border-yellow-400 font-bold shadow-2xs">
+                                KHÔNG GIAO ĐƯỢC
+                              </span>
+                            )}
                             {isCancelled && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold shadow-2xs">
                                 ĐÃ HỦY
@@ -1004,7 +1014,17 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                             </span>
                           </div>
                         ) : (
-                          <span className="text-slate-300 font-normal">{order.orderCode}</span>
+                          <span
+                            className={`font-normal ${
+                              isUndeliverable
+                                ? 'line-through text-yellow-700/70'
+                                : isCancelled
+                                ? 'line-through text-slate-400'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {order.orderCode}
+                          </span>
                         )}
                       </td>
 
@@ -1164,7 +1184,9 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       {isColVisible('orderTotalPreTax') && (
                         <td className="p-3 text-right font-mono font-bold text-slate-900 bg-slate-100/50 whitespace-nowrap">
                           {isFirstRow ? (
-                            formatCurrency(order.totalPreTax || order.items.reduce((s, it) => s + (it.subtotal || 0), 0))
+                            <span className={isUndeliverable ? 'line-through text-yellow-800' : isCancelled ? 'line-through text-slate-400' : ''}>
+                              {formatCurrency(order.totalPreTax || order.items.reduce((s, it) => s + (it.subtotal || 0), 0))}
+                            </span>
                           ) : (
                             <span className="text-slate-200 select-none">—</span>
                           )}
@@ -1176,7 +1198,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                         <td className="p-3 text-right font-mono whitespace-nowrap">
                           {isFirstRow ? (
                             order.orderDiscount > 0 ? (
-                              <span className="text-amber-700 font-bold">
+                              <span className={`font-bold ${isUndeliverable ? 'line-through text-yellow-800' : isCancelled ? 'line-through text-slate-400' : 'text-amber-700'}`}>
                                 -{formatCurrency(order.orderDiscount)}
                               </span>
                             ) : (
@@ -1192,7 +1214,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       {isColVisible('orderTotalVat') && (
                         <td className="p-3 text-right font-mono bg-amber-50/40 whitespace-nowrap">
                           {isFirstRow ? (
-                            <span className="font-semibold text-amber-950">
+                            <span className={`font-semibold ${isUndeliverable ? 'line-through text-yellow-800' : isCancelled ? 'line-through text-slate-400' : 'text-amber-950'}`}>
                               {formatCurrency(order.totalVat)}
                             </span>
                           ) : (
@@ -1205,7 +1227,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       {isColVisible('orderTotalPayment') && (
                         <td className="p-3 text-right font-mono bg-blue-50/40 whitespace-nowrap">
                           {isFirstRow ? (
-                            <span className="font-bold text-blue-950">
+                            <span className={`font-bold ${isUndeliverable ? 'line-through text-yellow-800' : isCancelled ? 'line-through text-slate-400' : 'text-blue-950'}`}>
                               {formatCurrency(order.totalAmount)}
                             </span>
                           ) : (

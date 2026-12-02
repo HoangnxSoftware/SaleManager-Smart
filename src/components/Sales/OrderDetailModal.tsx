@@ -13,6 +13,7 @@ interface OrderDetailModalProps {
   onCopy: (order: Order) => void;
   onPrint: (order: Order) => void;
   onToggleCancel?: (order: Order) => void;
+  onToggleUndeliverable?: (order: Order) => void;
 }
 
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
@@ -25,6 +26,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   onCopy,
   onPrint,
   onToggleCancel,
+  onToggleUndeliverable,
 }) => {
   if (!isOpen || !order) return null;
 
@@ -42,7 +44,15 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-lg sm:text-xl font-bold font-mono text-white">
+                <h2
+                  className={`text-lg sm:text-xl font-bold font-mono ${
+                    order.deliveryStatus === 'undeliverable'
+                      ? 'line-through text-yellow-300'
+                      : order.deliveryStatus === 'cancelled'
+                      ? 'line-through text-rose-300'
+                      : 'text-white'
+                  }`}
+                >
                   {order.orderCode}
                 </h2>
                 <span
@@ -53,6 +63,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                       ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
                       : order.deliveryStatus === 'completed'
                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                      : order.deliveryStatus === 'undeliverable'
+                      ? 'bg-yellow-400/25 text-yellow-200 border-yellow-400/60'
                       : 'bg-rose-500/20 text-rose-300 border-rose-500/30'
                   }`}
                 >
@@ -62,6 +74,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     ? 'Đang giao'
                     : order.deliveryStatus === 'completed'
                     ? 'Hoàn thành'
+                    : order.deliveryStatus === 'undeliverable'
+                    ? 'Không giao được'
                     : 'Đã hủy'}
                 </span>
               </div>
@@ -106,11 +120,17 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           </div>
         </div>
 
-        {/* Cancelled Order Notice Banner */}
+        {/* Cancelled / Undeliverable Order Notice Banner */}
         {order.deliveryStatus === 'cancelled' && (
           <div className="bg-rose-50 border-b border-rose-200 px-4 py-2.5 text-rose-800 text-xs sm:text-sm font-bold flex items-center gap-2 shrink-0">
             <Ban className="w-4 h-4 text-rose-600 shrink-0" />
             <span>ĐƠN HÀNG ĐÃ BỊ HỦY: Đơn hàng này không trừ tồn kho hàng hóa và không tính vào công nợ khách hàng.</span>
+          </div>
+        )}
+        {order.deliveryStatus === 'undeliverable' && (
+          <div className="bg-yellow-50 border-b border-yellow-300 px-4 py-2.5 text-yellow-900 text-xs sm:text-sm font-bold flex items-center gap-2 shrink-0">
+            <AlertCircle className="w-4 h-4 text-yellow-600 shrink-0" />
+            <span>ĐƠN HÀNG KHÔNG GIAO ĐƯỢC: Đơn hàng này không trừ tồn kho hàng hóa và không tính vào công nợ khách hàng.</span>
           </div>
         )}
 
@@ -324,7 +344,34 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           >
             Đóng
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleUndeliverable && !isLockedCompleted && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleUndeliverable(order);
+                  onClose();
+                }}
+                className={`flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-colors cursor-pointer ${
+                  order.deliveryStatus === 'undeliverable'
+                    ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                    : 'bg-yellow-50 text-yellow-900 border-yellow-300 hover:bg-yellow-100'
+                }`}
+                title={order.deliveryStatus === 'undeliverable' ? 'Khôi phục đơn hàng' : 'Đánh dấu đơn không giao được'}
+              >
+                {order.deliveryStatus === 'undeliverable' ? (
+                  <>
+                    <RotateCcw className="w-4 h-4 text-amber-600" />
+                    <span>Khôi phục đơn KGD</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="w-4 h-4 text-yellow-700" />
+                    <span>Không giao được</span>
+                  </>
+                )}
+              </button>
+            )}
             {onToggleCancel && !isLockedCompleted && (
               <button
                 type="button"
@@ -342,7 +389,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 {order.deliveryStatus === 'cancelled' ? (
                   <>
                     <RotateCcw className="w-4 h-4 text-amber-600" />
-                    <span>Khôi phục đơn</span>
+                    <span>Khôi phục đơn hủy</span>
                   </>
                 ) : (
                   <>

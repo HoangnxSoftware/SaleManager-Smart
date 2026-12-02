@@ -29,7 +29,7 @@ export function exportOrdersToExcel(orders: Order[]) {
     'Số tiền đã trả': o.paidAmount,
     'Công nợ còn lại': o.debtAmount,
     'Phương thức thanh toán': formatPaymentMethod(o.paymentMethod),
-    'Trạng thái giao hàng': o.deliveryStatus === 'pending' ? 'Chờ giao' : o.deliveryStatus === 'delivering' ? 'Đang giao' : o.deliveryStatus === 'completed' ? 'Hoàn thành' : 'Đã hủy',
+    'Trạng thái giao hàng': o.deliveryStatus === 'pending' ? 'Chờ giao' : o.deliveryStatus === 'delivering' ? 'Đang giao' : o.deliveryStatus === 'completed' ? 'Hoàn thành' : o.deliveryStatus === 'undeliverable' ? 'Không giao được' : 'Đã hủy',
     'Người tạo đơn/Bán hàng': o.createdByName || '',
     'Ghi chú': o.notes || '',
   }));

@@ -1,4 +1,4 @@
-import { Order, OrderCodeRule, OrderCodePatternType, DeletedOrderRecord } from '../types';
+import { Order, OrderCodeRule, OrderCodePatternType, DeletedOrderRecord, DeliveryStatus } from '../types';
 
 export const DEFAULT_ORDER_CODE_RULES: OrderCodeRule[] = [
   {
@@ -127,10 +127,144 @@ export function extractSequenceNumber(rawCode: string | number | undefined | nul
   return null;
 }
 
+export function getLocalTodayYMD(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function isInactiveOrderStatus(status?: DeliveryStatus): boolean {
+  return status === 'cancelled' || status === 'undeliverable';
+}
+
+export function getStatusSpecialPrefix(status: 'cancelled' | 'undeliverable'): 'HUY' | 'KGD' {
+  return status === 'cancelled' ? 'HUY' : 'KGD';
+}
+
+export function isStatusSpecialCode(code?: string | null, status?: 'cancelled' | 'undeliverable'): boolean {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return false;
+  if (status === 'cancelled') return /^HUY-\d{6}-\d+$/.test(clean);
+  if (status === 'undeliverable') return /^KGD-\d{6}-\d+$/.test(clean);
+  return /^(HUY|KGD)-\d{6}-\d+$/.test(clean);
+}
+
+/**
+ * Generates next sequential special code for cancelled (HUY-YYMMDD-STT) or undeliverable (KGD-YYMMDD-STT) orders
+ */
+export function generateStatusSpecialOrderCode(
+  status: 'cancelled' | 'undeliverable',
+  orderDate: string,
+  existingOrders: Order[],
+  excludeOrderId?: string
+): string {
+  const prefix = getStatusSpecialPrefix(status);
+  const datePart = formatDateForCode(orderDate || new Date().toISOString().slice(0, 10), 'YYMMDD');
+  const codePrefix = `${prefix}-${datePart}-`;
+  const regex = new RegExp(`^${prefix}-${datePart}-(\\d+)$`, 'i');
+
+  const usedCodes = new Set<string>();
+  let maxSeq = 0;
+
+  for (const ord of existingOrders) {
+    if (!ord || ord.id === excludeOrderId) continue;
+    const raw = String(ord.orderCode || '').trim().toUpperCase();
+    if (!raw) continue;
+    usedCodes.add(raw);
+    const m = raw.match(regex);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+
+  let nextSeq = maxSeq + 1;
+  let candidate = `${codePrefix}${String(nextSeq).padStart(3, '0')}`;
+  while (usedCodes.has(candidate.toUpperCase())) {
+    nextSeq += 1;
+    candidate = `${codePrefix}${String(nextSeq).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
+/**
+ * Assigns HUY-YYMMDD-STT or KGD-YYMMDD-STT sequentially (oldest -> newest) for a batch of orders
+ */
+export function assignBatchStatusOrderCodes(params: {
+  targetOrders: Order[];
+  allOrders: Order[];
+  status: 'cancelled' | 'undeliverable';
+  rules?: OrderCodeRule[];
+  updatedById?: string;
+  updatedByName?: string;
+}): Order[] {
+  const { targetOrders, allOrders, status, rules, updatedById, updatedByName } = params;
+  const targetIdSet = new Set(targetOrders.map((o) => o.id));
+  const runningOrders: Order[] = allOrders.filter((o) => !targetIdSet.has(o.id));
+  const sortedTargets = sortOrdersOldestFirst(targetOrders, rules && rules.length > 0 ? rules : DEFAULT_ORDER_CODE_RULES);
+  const baseTime = Date.now();
+  const prefix = getStatusSpecialPrefix(status);
+
+  return sortedTargets.map((ord, idx) => {
+    const datePart = formatDateForCode(ord.orderDate || new Date().toISOString().slice(0, 10), 'YYMMDD');
+    const expectedRegex = new RegExp(`^${prefix}-${datePart}-\\d{3,}$`, 'i');
+    const currentCodeUpper = String(ord.orderCode || '').trim().toUpperCase();
+    const alreadyValidAndUnique =
+      expectedRegex.test(currentCodeUpper) &&
+      !runningOrders.some((ro) => String(ro.orderCode || '').trim().toUpperCase() === currentCodeUpper);
+
+    const assignedCode = alreadyValidAndUnique
+      ? String(ord.orderCode).trim().toUpperCase()
+      : generateStatusSpecialOrderCode(status, ord.orderDate, runningOrders, ord.id);
+
+    const updatedOrder: Order = {
+      ...ord,
+      orderCode: assignedCode,
+      deliveryStatus: status,
+      debtAmount: 0,
+      updatedById: updatedById ?? ord.updatedById,
+      updatedByName: updatedByName ?? ord.updatedByName,
+      updatedAt: new Date(baseTime + idx).toISOString(),
+    };
+    runningOrders.push(updatedOrder);
+    return updatedOrder;
+  });
+}
+
+/**
+ * Restores a normal order code when returning a cancelled/undeliverable order back to active status
+ */
+export function restoreOrderCodeIfSpecial(
+  order: Order,
+  existingOrders: Order[],
+  rules: OrderCodeRule[],
+  defaultRuleId?: string
+): string {
+  const cleanCode = String(order.orderCode || '').trim().toUpperCase();
+  if (!/^(HUY|KGD)-/i.test(cleanCode)) {
+    return order.orderCode;
+  }
+  const rulesList = rules && rules.length > 0 ? rules : DEFAULT_ORDER_CODE_RULES;
+  const targetRule =
+    (order.orderCodeRuleId && rulesList.find((r) => r.id === order.orderCodeRuleId)) ||
+    (defaultRuleId && rulesList.find((r) => r.id === defaultRuleId)) ||
+    rulesList.find((r) => !r.isLocked && r.isDefault) ||
+    rulesList.find((r) => !r.isLocked) ||
+    rulesList[0];
+
+  if (!targetRule) return order.orderCode;
+  return generateNextOrderCode(targetRule, order.orderDate, existingOrders, order.id);
+}
+
 /**
  * Checks whether an order belongs to a specific rule
  */
 export function orderMatchesRule(order: Order, rule: OrderCodeRule): boolean {
+  if (isInactiveOrderStatus(order.deliveryStatus) && /^(HUY|KGD)-/i.test(String(order.orderCode || '').trim())) {
+    return false;
+  }
   if (order.orderCodeRuleId && order.orderCodeRuleId === rule.id) {
     return true;
   }
@@ -211,26 +345,45 @@ export function resequenceOrders(orders: Order[], rules: OrderCodeRule[]): Order
   if (!orders || orders.length === 0) return [];
   const rulesList = rules && rules.length > 0 ? rules : DEFAULT_ORDER_CODE_RULES;
 
-  // Create a map of rule -> list of orders matching that rule
+  // Separate special status orders (cancelled -> HUY-YYMMDD-STT, undeliverable -> KGD-YYMMDD-STT)
   const ruleOrdersMap = new Map<string, Order[]>();
-  const unmatchedOrders: Order[] = [];
+  const specialStatusOrders: Order[] = [];
 
   for (const rule of rulesList) {
     ruleOrdersMap.set(rule.id, []);
   }
 
-  // Classify each order into its rule
   for (const ord of orders) {
+    if (ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable') {
+      specialStatusOrders.push(ord);
+      continue;
+    }
     const matched = matchOrderToRule(ord, rulesList);
     if (matched) {
       ruleOrdersMap.get(matched.id)!.push(ord);
-    } else {
-      unmatchedOrders.push(ord);
     }
   }
 
   // Create lookup for new codes: orderId -> newOrderCode
   const newCodeMap = new Map<string, string>();
+
+  // Resequence HUY-YYMMDD-STT and KGD-YYMMDD-STT grouped by status & YYMMDD
+  (['cancelled', 'undeliverable'] as const).forEach((statusType) => {
+    const prefix = getStatusSpecialPrefix(statusType);
+    const list = specialStatusOrders.filter((o) => o.deliveryStatus === statusType);
+    const dateGroups = new Map<string, Order[]>();
+    for (const ord of list) {
+      const yymmdd = formatDateForCode(ord.orderDate || new Date().toISOString().slice(0, 10), 'YYMMDD');
+      if (!dateGroups.has(yymmdd)) dateGroups.set(yymmdd, []);
+      dateGroups.get(yymmdd)!.push(ord);
+    }
+    for (const [yymmdd, group] of dateGroups.entries()) {
+      const sorted = sortOrdersOldestFirst(group, rulesList);
+      sorted.forEach((ord, index) => {
+        newCodeMap.set(ord.id, `${prefix}-${yymmdd}-${String(index + 1).padStart(3, '0')}`);
+      });
+    }
+  });
 
   for (const rule of rulesList) {
     const ruleOrders = ruleOrdersMap.get(rule.id) || [];
@@ -794,21 +947,33 @@ export function regenerateOrderCodes(params: {
   mode: 'apply_rule' | 'auto_match';
   selectedRuleId?: string;
   strategy: 'continue' | 'resequence_all';
+  autoAssignStatusCodes?: boolean;
 }): RegenerateOrderCodeResult[] {
-  const { allOrders, targetOrderIds, rules, mode, selectedRuleId, strategy } = params;
+  const {
+    allOrders,
+    targetOrderIds,
+    rules,
+    mode,
+    selectedRuleId,
+    strategy,
+    autoAssignStatusCodes = true,
+  } = params;
   const rulesList = rules && rules.length > 0 ? rules : DEFAULT_ORDER_CODE_RULES;
   const defaultRule = rulesList.find((r) => !r.isLocked && r.isDefault) || rulesList.find((r) => !r.isLocked) || rulesList[0];
 
   if (strategy === 'resequence_all') {
     const baseTime = Date.now();
-    // Apply selectedRuleId to target orders first if mode === 'apply_rule'
+    // Apply selectedRuleId to active target orders first if mode === 'apply_rule'
     const chosenRule =
       mode === 'apply_rule'
         ? rulesList.find((r) => r.id === selectedRuleId) || defaultRule
         : null;
 
     const preparedOrders = allOrders.map((ord) => {
-      if (targetOrderIds.has(ord.id) && chosenRule) {
+      const isSpecial =
+        autoAssignStatusCodes &&
+        (ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable');
+      if (!isSpecial && targetOrderIds.has(ord.id) && chosenRule) {
         return {
           ...ord,
           orderCodeRuleId: chosenRule.id,
@@ -817,11 +982,19 @@ export function regenerateOrderCodes(params: {
       return ord;
     });
 
-    // Classify every order into its rule (using orderCodeRuleId or matchOrderToRule)
+    // Classify orders into rules or special status buckets
     const ruleOrdersMap = new Map<string, Order[]>();
+    const specialOrders: Order[] = [];
     for (const r of rulesList) ruleOrdersMap.set(r.id, []);
 
     for (const ord of preparedOrders) {
+      if (
+        autoAssignStatusCodes &&
+        (ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable')
+      ) {
+        specialOrders.push(ord);
+        continue;
+      }
       const matched =
         (targetOrderIds.has(ord.id) && chosenRule)
           ? chosenRule
@@ -831,7 +1004,37 @@ export function regenerateOrderCodes(params: {
       }
     }
 
-    const newCodeMap = new Map<string, { code: string; rule: OrderCodeRule }>();
+    const newCodeMap = new Map<
+      string,
+      { code: string; ruleId: string; ruleName: string; preserveRuleId?: boolean }
+    >();
+
+    // Special status codes: HUY-YYMMDD-STT & KGD-YYMMDD-STT
+    (['cancelled', 'undeliverable'] as const).forEach((statusType) => {
+      const prefix = getStatusSpecialPrefix(statusType);
+      const list = specialOrders.filter((o) => o.deliveryStatus === statusType);
+      const dateGroups = new Map<string, Order[]>();
+      for (const ord of list) {
+        const yymmdd = formatDateForCode(ord.orderDate || new Date().toISOString().slice(0, 10), 'YYMMDD');
+        if (!dateGroups.has(yymmdd)) dateGroups.set(yymmdd, []);
+        dateGroups.get(yymmdd)!.push(ord);
+      }
+      for (const [yymmdd, group] of dateGroups.entries()) {
+        const sorted = sortOrdersOldestFirst(group, rulesList);
+        sorted.forEach((ord, idx) => {
+          newCodeMap.set(ord.id, {
+            code: `${prefix}-${yymmdd}-${String(idx + 1).padStart(3, '0')}`,
+            ruleId: ord.orderCodeRuleId || defaultRule.id,
+            ruleName:
+              statusType === 'cancelled'
+                ? 'Đã hủy (HUY-YYMMDD-STT)'
+                : 'Không giao được (KGD-YYMMDD-STT)',
+            preserveRuleId: true,
+          });
+        });
+      }
+    });
+
     for (const rule of rulesList) {
       const list = ruleOrdersMap.get(rule.id) || [];
       if (list.length === 0) continue;
@@ -848,7 +1051,8 @@ export function regenerateOrderCodes(params: {
           sorted.forEach((ord, idx) => {
             newCodeMap.set(ord.id, {
               code: formatOrderCode(rule, idx + 1, ord.orderDate),
-              rule,
+              ruleId: rule.id,
+              ruleName: rule.name,
             });
           });
         }
@@ -857,7 +1061,8 @@ export function regenerateOrderCodes(params: {
         sorted.forEach((ord, idx) => {
           newCodeMap.set(ord.id, {
             code: formatOrderCode(rule, idx + 1, ord.orderDate),
-            rule,
+            ruleId: rule.id,
+            ruleName: rule.name,
           });
         });
       }
@@ -869,7 +1074,10 @@ export function regenerateOrderCodes(params: {
       const assigned = newCodeMap.get(orig.id);
       if (!assigned) return;
       const isTarget = targetOrderIds.has(orig.id);
-      const changed = assigned.code !== orig.orderCode || (isTarget && orig.orderCodeRuleId !== assigned.rule.id);
+      const nextRuleId = assigned.preserveRuleId ? orig.orderCodeRuleId : assigned.ruleId;
+      const changed =
+        assigned.code !== orig.orderCode ||
+        (isTarget && !assigned.preserveRuleId && orig.orderCodeRuleId !== nextRuleId);
       if (!isTarget && !changed) return;
       const safeUpdatedAt = new Date(
         Math.max(baseTime + idx, new Date(orig.updatedAt || orig.createdAt || 0).getTime() + 1)
@@ -878,13 +1086,13 @@ export function regenerateOrderCodes(params: {
         order: {
           ...orig,
           orderCode: assigned.code,
-          orderCodeRuleId: assigned.rule.id,
+          orderCodeRuleId: nextRuleId,
           updatedAt: safeUpdatedAt,
         },
         oldCode: orig.orderCode,
         newCode: assigned.code,
-        ruleId: assigned.rule.id,
-        ruleName: assigned.rule.name,
+        ruleId: assigned.ruleId,
+        ruleName: assigned.ruleName,
         changed: assigned.code !== orig.orderCode,
       });
     });
@@ -903,8 +1111,37 @@ export function regenerateOrderCodes(params: {
     nonTargetOrders.map((o) => (o.orderCode || '').trim().toUpperCase()).filter(Boolean)
   );
 
-  // Track next seq per (ruleId + optional dateKey)
+  // Track next seq per (ruleId + optional dateKey) or special prefix
   const seqCursorMap = new Map<string, number>();
+
+  const getNextSpecialCode = (status: 'cancelled' | 'undeliverable', orderDate: string): string => {
+    const prefix = getStatusSpecialPrefix(status);
+    const yymmdd = formatDateForCode(orderDate || new Date().toISOString().slice(0, 10), 'YYMMDD');
+    const cursorKey = `SPECIAL__${prefix}__${yymmdd}`;
+    const regex = new RegExp(`^${prefix}-${yymmdd}-(\\d+)$`, 'i');
+
+    if (!seqCursorMap.has(cursorKey)) {
+      let maxSeq = 0;
+      for (const nt of nonTargetOrders) {
+        const m = String(nt.orderCode || '').trim().toUpperCase().match(regex);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (!isNaN(n) && n > maxSeq) maxSeq = n;
+        }
+      }
+      seqCursorMap.set(cursorKey, maxSeq);
+    }
+
+    let nextSeq = (seqCursorMap.get(cursorKey) || 0) + 1;
+    let candidate = `${prefix}-${yymmdd}-${String(nextSeq).padStart(3, '0')}`;
+    while (usedCodes.has(candidate.toUpperCase())) {
+      nextSeq += 1;
+      candidate = `${prefix}-${yymmdd}-${String(nextSeq).padStart(3, '0')}`;
+    }
+    seqCursorMap.set(cursorKey, nextSeq);
+    usedCodes.add(candidate.toUpperCase());
+    return candidate;
+  };
 
   const getNextCodeForRule = (rule: OrderCodeRule, orderDate: string): string => {
     const isPerDate = rule.patternType === 'prefix_and_date' || rule.patternType === 'date_only';
@@ -946,11 +1183,34 @@ export function regenerateOrderCodes(params: {
 
   const baseTime = Date.now();
   return targetOrders.map((ord, idx) => {
-    const ruleToUse = chosenRule || matchOrderToRule(ord, rulesList) || defaultRule;
-    const newCode = getNextCodeForRule(ruleToUse, ord.orderDate);
     const safeUpdatedAt = new Date(
       Math.max(baseTime + idx, new Date(ord.updatedAt || ord.createdAt || 0).getTime() + 1)
     ).toISOString();
+
+    if (
+      autoAssignStatusCodes &&
+      (ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable')
+    ) {
+      const newCode = getNextSpecialCode(ord.deliveryStatus, ord.orderDate);
+      return {
+        order: {
+          ...ord,
+          orderCode: newCode,
+          updatedAt: safeUpdatedAt,
+        },
+        oldCode: ord.orderCode,
+        newCode,
+        ruleId: ord.orderCodeRuleId || defaultRule.id,
+        ruleName:
+          ord.deliveryStatus === 'cancelled'
+            ? 'Đã hủy (HUY-YYMMDD-STT)'
+            : 'Không giao được (KGD-YYMMDD-STT)',
+        changed: newCode !== ord.orderCode,
+      };
+    }
+
+    const ruleToUse = chosenRule || matchOrderToRule(ord, rulesList) || defaultRule;
+    const newCode = getNextCodeForRule(ruleToUse, ord.orderDate);
 
     return {
       order: {

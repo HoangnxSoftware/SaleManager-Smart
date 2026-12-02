@@ -30,7 +30,16 @@ import {
   Package,
   Filter,
 } from 'lucide-react';
-import { DEFAULT_ORDER_CODE_RULES, generateNextOrderCode, matchOrderToRule, generateNextRootCode } from '../../services/orderCodeService';
+import {
+  DEFAULT_ORDER_CODE_RULES,
+  generateNextOrderCode,
+  matchOrderToRule,
+  generateNextRootCode,
+  generateStatusSpecialOrderCode,
+  restoreOrderCodeIfSpecial,
+  formatDateForCode,
+  getLocalTodayYMD,
+} from '../../services/orderCodeService';
 import { ChangeProductModal } from './ChangeProductModal';
 
 interface OrderFormModalProps {
@@ -101,6 +110,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   // Handler for rule change: auto-update order code with next sequential number
   const handleRuleChange = (newRuleId: string) => {
     setSelectedRuleId(newRuleId);
+    if (deliveryStatus === 'cancelled' || deliveryStatus === 'undeliverable') return;
     const rule = rulesList.find((r) => r.id === newRuleId);
     if (rule) {
       const nextCode = generateNextOrderCode(rule, orderDate, allOrders, initialOrder?.id);
@@ -108,9 +118,13 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
     }
   };
 
-  // Handler for date change: auto-update order code if rule depends on date
+  // Handler for date change: auto-update order code if rule depends on date or status is cancelled/undeliverable
   const handleDateChange = (newDate: string) => {
     setOrderDate(newDate);
+    if (deliveryStatus === 'cancelled' || deliveryStatus === 'undeliverable') {
+      setOrderCode(generateStatusSpecialOrderCode(deliveryStatus, newDate, allOrders, initialOrder?.id));
+      return;
+    }
     const rule = rulesList.find((r) => r.id === selectedRuleId);
     if (rule && (rule.patternType === 'prefix_and_date' || rule.patternType === 'date_only')) {
       const nextCode = generateNextOrderCode(rule, newDate, allOrders, initialOrder?.id);
@@ -118,8 +132,12 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
     }
   };
 
-  // Re-generate order code according to the current rule
+  // Re-generate order code according to the current rule or special status
   const handleRegenerateCode = () => {
+    if (deliveryStatus === 'cancelled' || deliveryStatus === 'undeliverable') {
+      setOrderCode(generateStatusSpecialOrderCode(deliveryStatus, orderDate, allOrders, initialOrder?.id));
+      return;
+    }
     const rule = rulesList.find((r) => r.id === selectedRuleId) || rulesList[0];
     if (rule) {
       const nextCode = generateNextOrderCode(rule, orderDate, allOrders, initialOrder?.id);
@@ -499,7 +517,11 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
 
     // Sum all prior unpaid orders for this customer (excluding current one if editing)
     const custOrders = allOrders.filter(
-      (o) => o.customerId === selectedCustomer.id && o.id !== initialOrder?.id && o.deliveryStatus !== 'cancelled'
+      (o) =>
+        o.customerId === selectedCustomer.id &&
+        o.id !== initialOrder?.id &&
+        o.deliveryStatus !== 'cancelled' &&
+        o.deliveryStatus !== 'undeliverable'
     );
 
     const totalOrdersDebt = custOrders.reduce((sum, o) => sum + (o.debtAmount || 0), 0);
@@ -1153,10 +1175,20 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       }
     }
 
+    let finalOrderCode = orderCode.trim() || `DH-${Date.now()}`;
+    if (deliveryStatus === 'cancelled' || deliveryStatus === 'undeliverable') {
+      const prefix = deliveryStatus === 'cancelled' ? 'HUY' : 'KGD';
+      const expectedDatePart = formatDateForCode(orderDate, 'YYMMDD');
+      const validSpecialPattern = new RegExp(`^${prefix}-${expectedDatePart}-\\d{3,}$`, 'i');
+      if (!validSpecialPattern.test(finalOrderCode)) {
+        finalOrderCode = generateStatusSpecialOrderCode(deliveryStatus, orderDate, allOrders, initialOrder?.id);
+      }
+    }
+
     const newOrder: Order = {
       id: initialOrder ? initialOrder.id : `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
       rootCode: finalRootCode,
-      orderCode: orderCode.trim() || `DH-${Date.now()}`,
+      orderCode: finalOrderCode,
       orderDate,
       customerId: selectedCustomer.id,
       customerCode: selectedCustomer.code,
@@ -1173,7 +1205,10 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       totalAmount: totals.grandTotal,
       paymentMethod,
       paidAmount,
-      debtAmount: deliveryStatus === 'cancelled' ? 0 : totals.currentOrderDebt,
+      debtAmount:
+        deliveryStatus === 'cancelled' || deliveryStatus === 'undeliverable'
+          ? 0
+          : totals.currentOrderDebt,
       deliveryStatus,
       notes,
       orderCodeRuleId: selectedRuleId,
@@ -1364,7 +1399,42 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                     alert('Chỉ tài khoản Admin mới được phép tích hoàn thành đơn hàng!');
                     return;
                   }
+                  const wasInactive = deliveryStatus === 'cancelled' || deliveryStatus === 'undeliverable';
+                  const isNextInactive = next === 'cancelled' || next === 'undeliverable';
+                  const nextOrderDate = wasInactive && !isNextInactive ? getLocalTodayYMD() : orderDate;
+
                   setDeliveryStatus(next);
+                  if (wasInactive && !isNextInactive) {
+                    setOrderDate(nextOrderDate);
+                  }
+
+                  if (isNextInactive) {
+                    const nextSpecialCode = generateStatusSpecialOrderCode(
+                      next,
+                      nextOrderDate,
+                      allOrders,
+                      initialOrder?.id
+                    );
+                    setOrderCode(nextSpecialCode);
+                  } else if (/^(HUY|KGD)-/i.test(orderCode.trim())) {
+                    const restoredCode = restoreOrderCodeIfSpecial(
+                      {
+                        id: initialOrder?.id || '',
+                        orderCode,
+                        orderDate: nextOrderDate,
+                        orderCodeRuleId: selectedRuleId,
+                      } as Order,
+                      allOrders,
+                      rulesList,
+                      settings.defaultOrderCodeRuleId
+                    );
+                    setOrderCode(restoredCode);
+                  } else if (wasInactive) {
+                    const rule = rulesList.find((r) => r.id === selectedRuleId);
+                    if (rule && (rule.patternType === 'prefix_and_date' || rule.patternType === 'date_only')) {
+                      setOrderCode(generateNextOrderCode(rule, nextOrderDate, allOrders, initialOrder?.id));
+                    }
+                  }
                 }}
                 className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-800 cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                 title={!isAdmin ? 'Chỉ tài khoản Admin mới được phép chọn trạng thái Hoàn thành' : undefined}
@@ -1374,6 +1444,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                 <option value="completed" disabled={!isAdmin}>
                   {isAdmin ? '✅ Hoàn thành' : '🔒 Hoàn thành (Chỉ Admin)'}
                 </option>
+                <option value="undeliverable">⚠️ Không giao được</option>
                 <option value="cancelled">❌ Đã hủy</option>
               </select>
             </div>

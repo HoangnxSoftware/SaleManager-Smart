@@ -26,6 +26,10 @@ import {
   generateNextRootCode,
   deduplicateOrders,
   sortOrdersOldestFirst,
+  generateStatusSpecialOrderCode,
+  assignBatchStatusOrderCodes,
+  restoreOrderCodeIfSpecial,
+  getLocalTodayYMD,
 } from '../../services/orderCodeService';
 import { BatchRegenerateOrderCodeModal } from './BatchRegenerateOrderCodeModal';
 import { OrderPrintModal } from '../Print/OrderPrintModal';
@@ -66,6 +70,7 @@ import {
   RotateCcw,
   Lock,
   Hash,
+  PackageX,
 } from 'lucide-react';
 
 interface SalesManagerProps {
@@ -654,15 +659,43 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       alert('Vui lòng tích chọn các đơn hàng cần hoàn thành.');
       return;
     }
-    const updated = orders
-      .filter((o) => selectedOrderIds.includes(o.id))
-      .map((o) => ({
+    const rulesList =
+      settings.orderCodeRules && settings.orderCodeRules.length > 0
+        ? settings.orderCodeRules
+        : DEFAULT_ORDER_CODE_RULES;
+    const todayYmd = getLocalTodayYMD();
+    const selectedSet = new Set(selectedOrderIds);
+    const runningOrders: Order[] = uniqueOrders.filter((o) => !selectedSet.has(o.id));
+    const targets = sortOrdersOldestFirst(
+      uniqueOrders.filter((o) => selectedSet.has(o.id)),
+      rulesList
+    );
+    const baseTime = Date.now();
+
+    const updated = targets.map((o, idx) => {
+      const wasInactive = o.deliveryStatus === 'cancelled' || o.deliveryStatus === 'undeliverable';
+      const nextOrderDate = wasInactive ? todayYmd : o.orderDate;
+      const nextCode = wasInactive
+        ? restoreOrderCodeIfSpecial(
+            { ...o, orderDate: nextOrderDate },
+            runningOrders,
+            rulesList,
+            settings.defaultOrderCodeRuleId
+          )
+        : o.orderCode;
+      const nextOrd: Order = {
         ...o,
+        orderCode: nextCode,
+        orderDate: nextOrderDate,
+        debtAmount: wasInactive ? Math.max(0, o.totalAmount - o.paidAmount) : o.debtAmount,
         deliveryStatus: 'completed' as DeliveryStatus,
         updatedById: currentUser.id,
         updatedByName: currentUser.fullName,
-        updatedAt: new Date().toISOString(),
-      }));
+        updatedAt: new Date(baseTime + idx).toISOString(),
+      };
+      runningOrders.push(nextOrd);
+      return nextOrd;
+    });
 
     onBatchUpdateOrders(updated);
     setSelectedOrderIds([]);
@@ -777,44 +810,58 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
     }
   };
 
-  // Toggle Cancel Order (Đánh dấu đơn hàng bị hủy / Khôi phục)
+  // Toggle Cancel Order (Đánh dấu đơn hàng bị hủy -> HUY-YYMMDD-STT / Khôi phục)
   const handleToggleCancelOrder = async (order: Order) => {
     if (order.deliveryStatus === 'completed' && !isAdmin) {
       alert('Đơn hàng đã hoàn thành! Chỉ tài khoản Admin mới được phép chỉnh sửa hoặc thay đổi trạng thái.');
       return;
     }
+    const rulesList =
+      settings.orderCodeRules && settings.orderCodeRules.length > 0
+        ? settings.orderCodeRules
+        : DEFAULT_ORDER_CODE_RULES;
     const isCancelled = order.deliveryStatus === 'cancelled';
     if (!isCancelled) {
+      const nextCancelCode = generateStatusSpecialOrderCode('cancelled', order.orderDate, uniqueOrders, order.id);
       const ok = await confirm({
         title: 'Xác nhận hủy đơn hàng',
-        message: `Bạn có chắc chắn muốn ĐÁNH DẤU HỦY đơn hàng ${order.orderCode} (Khách: ${order.customerName})? Đơn hàng bị hủy sẽ không trừ tồn kho hàng hóa và không tính vào công nợ khách hàng.`,
+        message: `Bạn có chắc chắn muốn ĐÁNH DẤU HỦY đơn hàng ${order.orderCode} (Khách: ${order.customerName})?\nMã đơn sẽ được đánh lại thành ${nextCancelCode}. Đơn hàng bị hủy sẽ không trừ tồn kho hàng hóa và không tính vào công nợ khách hàng.`,
         confirmText: 'Đánh dấu hủy',
         type: 'danger',
       });
       if (ok) {
-        const updatedOrder: Order = {
-          ...order,
-          deliveryStatus: 'cancelled',
-          debtAmount: 0,
+        const [updatedOrder] = assignBatchStatusOrderCodes({
+          targetOrders: [order],
+          allOrders: uniqueOrders,
+          status: 'cancelled',
+          rules: rulesList,
           updatedById: currentUser.id,
           updatedByName: currentUser.fullName,
-          updatedAt: new Date().toISOString(),
-        };
+        });
         onSaveOrder(updatedOrder);
         if (viewingOrder?.id === order.id) {
           setViewingOrder(updatedOrder);
         }
       }
     } else {
+      const todayYmd = getLocalTodayYMD();
       const ok = await confirm({
         title: 'Khôi phục đơn hàng',
-        message: `Bạn có muốn KHÔI PHỤC đơn hàng ${order.orderCode}? Đơn hàng sẽ trở lại trạng thái Chờ giao và kích hoạt lại tính công nợ.`,
+        message: `Bạn có muốn KHÔI PHỤC đơn hàng ${order.orderCode}? Đơn hàng sẽ trở lại trạng thái Chờ giao, đánh lại ngày đặt hàng theo ngày hiện tại (${formatDate(todayYmd)}), cấp lại mã đơn thường và kích hoạt lại tính công nợ.`,
         confirmText: 'Khôi phục đơn',
         type: 'info',
       });
       if (ok) {
+        const restoredCode = restoreOrderCodeIfSpecial(
+          { ...order, orderDate: todayYmd },
+          uniqueOrders,
+          rulesList,
+          settings.defaultOrderCodeRuleId
+        );
         const updatedOrder: Order = {
           ...order,
+          orderCode: restoredCode,
+          orderDate: todayYmd,
           deliveryStatus: 'pending',
           debtAmount: Math.max(0, order.totalAmount - order.paidAmount),
           updatedById: currentUser.id,
@@ -829,13 +876,79 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
     }
   };
 
-  // Batch Cancel Orders (Đánh dấu hủy hàng loạt)
+  // Toggle Undeliverable Order (Đánh dấu Không giao được -> KGD-YYMMDD-STT / Khôi phục)
+  const handleToggleUndeliverableOrder = async (order: Order) => {
+    if (order.deliveryStatus === 'completed' && !isAdmin) {
+      alert('Đơn hàng đã hoàn thành! Chỉ tài khoản Admin mới được phép chỉnh sửa hoặc thay đổi trạng thái.');
+      return;
+    }
+    const rulesList =
+      settings.orderCodeRules && settings.orderCodeRules.length > 0
+        ? settings.orderCodeRules
+        : DEFAULT_ORDER_CODE_RULES;
+    const isUndeliverable = order.deliveryStatus === 'undeliverable';
+    if (!isUndeliverable) {
+      const nextKgdCode = generateStatusSpecialOrderCode('undeliverable', order.orderDate, uniqueOrders, order.id);
+      const ok = await confirm({
+        title: 'Xác nhận đơn Không giao được',
+        message: `Bạn có chắc chắn muốn đánh dấu KHÔNG GIAO ĐƯỢC đơn hàng ${order.orderCode} (Khách: ${order.customerName})?\nMã đơn sẽ được đánh lại thành ${nextKgdCode}. Đơn hàng này không trừ tồn kho và không tính vào công nợ.`,
+        confirmText: 'Đánh dấu Không giao được',
+        type: 'danger',
+      });
+      if (ok) {
+        const [updatedOrder] = assignBatchStatusOrderCodes({
+          targetOrders: [order],
+          allOrders: uniqueOrders,
+          status: 'undeliverable',
+          rules: rulesList,
+          updatedById: currentUser.id,
+          updatedByName: currentUser.fullName,
+        });
+        onSaveOrder(updatedOrder);
+        if (viewingOrder?.id === order.id) {
+          setViewingOrder(updatedOrder);
+        }
+      }
+    } else {
+      const todayYmd = getLocalTodayYMD();
+      const ok = await confirm({
+        title: 'Khôi phục đơn Không giao được',
+        message: `Bạn có muốn KHÔI PHỤC đơn hàng ${order.orderCode}? Đơn hàng sẽ trở lại trạng thái Chờ giao, đánh lại ngày đặt hàng theo ngày hiện tại (${formatDate(todayYmd)}), cấp lại mã đơn thường và kích hoạt lại tính công nợ.`,
+        confirmText: 'Khôi phục đơn',
+        type: 'info',
+      });
+      if (ok) {
+        const restoredCode = restoreOrderCodeIfSpecial(
+          { ...order, orderDate: todayYmd },
+          uniqueOrders,
+          rulesList,
+          settings.defaultOrderCodeRuleId
+        );
+        const updatedOrder: Order = {
+          ...order,
+          orderCode: restoredCode,
+          orderDate: todayYmd,
+          deliveryStatus: 'pending',
+          debtAmount: Math.max(0, order.totalAmount - order.paidAmount),
+          updatedById: currentUser.id,
+          updatedByName: currentUser.fullName,
+          updatedAt: new Date().toISOString(),
+        };
+        onSaveOrder(updatedOrder);
+        if (viewingOrder?.id === order.id) {
+          setViewingOrder(updatedOrder);
+        }
+      }
+    }
+  };
+
+  // Batch Cancel Orders (Đánh dấu hủy hàng loạt -> đánh lại mã HUY-YYMMDD-STT)
   const handleBatchCancel = async () => {
     if (selectedOrderIds.length === 0) {
       alert('Vui lòng chọn ít nhất một đơn hàng để đánh dấu hủy.');
       return;
     }
-    const eligibleOrders = orders.filter(
+    const eligibleOrders = uniqueOrders.filter(
       (o) => selectedOrderIds.includes(o.id) && (isAdmin || o.deliveryStatus !== 'completed')
     );
     if (eligibleOrders.length === 0) {
@@ -844,22 +957,64 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
     }
     const ok = await confirm({
       title: 'Xác nhận hủy đơn hàng hàng loạt',
-      message: `Bạn có chắc chắn muốn ĐÁNH DẤU HỦY ${eligibleOrders.length} đơn hàng đã chọn? Các đơn bị hủy sẽ không tính vào công nợ và không xuất kho.`,
+      message: `Bạn có chắc chắn muốn ĐÁNH DẤU HỦY ${eligibleOrders.length} đơn hàng đã chọn?\nCác đơn sẽ được đánh lại mã theo cấu trúc HUY-YYMMDD-STT, không tính vào công nợ và không xuất kho.`,
       confirmText: 'Đánh dấu hủy hàng loạt',
       type: 'danger',
     });
     if (ok) {
-      const updated = eligibleOrders.map((o) => ({
-        ...o,
-        deliveryStatus: 'cancelled' as DeliveryStatus,
-        debtAmount: 0,
+      const rulesList =
+        settings.orderCodeRules && settings.orderCodeRules.length > 0
+          ? settings.orderCodeRules
+          : DEFAULT_ORDER_CODE_RULES;
+      const updated = assignBatchStatusOrderCodes({
+        targetOrders: eligibleOrders,
+        allOrders: uniqueOrders,
+        status: 'cancelled',
+        rules: rulesList,
         updatedById: currentUser.id,
         updatedByName: currentUser.fullName,
-        updatedAt: new Date().toISOString(),
-      }));
+      });
       onBatchUpdateOrders(updated);
       setSelectedOrderIds([]);
-      alert(`Đã đánh dấu hủy ${updated.length} đơn hàng.`);
+      alert(`Đã đánh dấu hủy và cấp lại mã HUY-YYMMDD-STT cho ${updated.length} đơn hàng.`);
+    }
+  };
+
+  // Batch Undeliverable Orders (Đánh dấu Không giao được hàng loạt -> đánh lại mã KGD-YYMMDD-STT)
+  const handleBatchUndeliverable = async () => {
+    if (selectedOrderIds.length === 0) {
+      alert('Vui lòng chọn ít nhất một đơn hàng để đánh dấu Không giao được.');
+      return;
+    }
+    const eligibleOrders = uniqueOrders.filter(
+      (o) => selectedOrderIds.includes(o.id) && (isAdmin || o.deliveryStatus !== 'completed')
+    );
+    if (eligibleOrders.length === 0) {
+      alert('Các đơn hàng đã chọn đều đã Hoàn thành. Chỉ tài khoản Admin mới có thể thay đổi trạng thái đơn đã hoàn thành.');
+      return;
+    }
+    const ok = await confirm({
+      title: 'Xác nhận đánh dấu Không giao được hàng loạt',
+      message: `Bạn có chắc chắn muốn đánh dấu KHÔNG GIAO ĐƯỢC cho ${eligibleOrders.length} đơn hàng đã chọn?\nCác đơn sẽ được gạch ngang, tô vàng, đánh lại mã theo cấu trúc KGD-YYMMDD-STT, không tính vào công nợ và không xuất kho.`,
+      confirmText: 'Đánh dấu Không giao được',
+      type: 'danger',
+    });
+    if (ok) {
+      const rulesList =
+        settings.orderCodeRules && settings.orderCodeRules.length > 0
+          ? settings.orderCodeRules
+          : DEFAULT_ORDER_CODE_RULES;
+      const updated = assignBatchStatusOrderCodes({
+        targetOrders: eligibleOrders,
+        allOrders: uniqueOrders,
+        status: 'undeliverable',
+        rules: rulesList,
+        updatedById: currentUser.id,
+        updatedByName: currentUser.fullName,
+      });
+      onBatchUpdateOrders(updated);
+      setSelectedOrderIds([]);
+      alert(`Đã đánh dấu Không giao được và cấp lại mã KGD-YYMMDD-STT cho ${updated.length} đơn hàng.`);
     }
   };
 
@@ -869,19 +1024,43 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       alert('Vui lòng chọn ít nhất một đơn hàng để khôi phục.');
       return;
     }
-    const updated = orders
-      .filter((o) => selectedOrderIds.includes(o.id))
-      .map((o) => ({
+    const rulesList =
+      settings.orderCodeRules && settings.orderCodeRules.length > 0
+        ? settings.orderCodeRules
+        : DEFAULT_ORDER_CODE_RULES;
+    const selectedSet = new Set(selectedOrderIds);
+    const runningOrders: Order[] = uniqueOrders.filter((o) => !selectedSet.has(o.id));
+    const targets = sortOrdersOldestFirst(
+      uniqueOrders.filter((o) => selectedSet.has(o.id)),
+      rulesList
+    );
+    const todayYmd = getLocalTodayYMD();
+    const baseTime = Date.now();
+    const updated = targets.map((o, idx) => {
+      const wasInactive = o.deliveryStatus === 'cancelled' || o.deliveryStatus === 'undeliverable';
+      const nextOrderDate = wasInactive ? todayYmd : o.orderDate;
+      const restoredCode = restoreOrderCodeIfSpecial(
+        { ...o, orderDate: nextOrderDate },
+        runningOrders,
+        rulesList,
+        settings.defaultOrderCodeRuleId
+      );
+      const nextOrd: Order = {
         ...o,
+        orderCode: restoredCode,
+        orderDate: nextOrderDate,
         deliveryStatus: 'pending' as DeliveryStatus,
         debtAmount: Math.max(0, o.totalAmount - o.paidAmount),
         updatedById: currentUser.id,
         updatedByName: currentUser.fullName,
-        updatedAt: new Date().toISOString(),
-      }));
+        updatedAt: new Date(baseTime + idx).toISOString(),
+      };
+      runningOrders.push(nextOrd);
+      return nextOrd;
+    });
     onBatchUpdateOrders(updated);
     setSelectedOrderIds([]);
-    alert(`Đã khôi phục ${updated.length} đơn hàng.`);
+    alert(`Đã khôi phục ${updated.length} đơn hàng về ngày ${formatDate(todayYmd)}.`);
   };
 
   // Batch Print Orders
@@ -1397,6 +1576,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       <option value="pending">Chờ giao (Mặc định)</option>
                       <option value="delivering">Đang giao</option>
                       <option value="completed">Hoàn thành</option>
+                      <option value="undeliverable">Không giao được</option>
                       <option value="cancelled">Đã hủy</option>
                     </select>
                   </div>
@@ -1577,20 +1757,34 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       disabled={selectedOrderIds.length === 0}
                       onClick={handleBatchCancel}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6] border border-[#FECDD3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                      title="Đánh dấu các đơn đã chọn là ĐÃ HỦY"
+                      title="Đánh dấu các đơn đã chọn là ĐÃ HỦY (cấp lại mã HUY-YYMMDD-STT)"
                     >
                       <Ban className="w-3.5 h-3.5" />
                       <span>Đánh dấu Hủy ({selectedOrderIds.length})</span>
                     </button>
 
-                    {selectedOrderIds.some((id) => orders.find((o) => o.id === id)?.deliveryStatus === 'cancelled') && (
+                    <button
+                      type="button"
+                      disabled={selectedOrderIds.length === 0}
+                      onClick={handleBatchUndeliverable}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-yellow-50 text-yellow-900 hover:bg-yellow-100 border border-yellow-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      title="Đánh dấu các đơn đã chọn là KHÔNG GIAO ĐƯỢC (cấp lại mã KGD-YYMMDD-STT)"
+                    >
+                      <PackageX className="w-3.5 h-3.5 text-yellow-700" />
+                      <span>Không giao được ({selectedOrderIds.length})</span>
+                    </button>
+
+                    {selectedOrderIds.some((id) => {
+                      const st = orders.find((o) => o.id === id)?.deliveryStatus;
+                      return st === 'cancelled' || st === 'undeliverable';
+                    }) && (
                       <button
                         type="button"
                         onClick={handleBatchRestore}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7] border border-[#FDE68A] cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Khôi phục đơn đã hủy</span>
+                        <span>Khôi phục đơn đã hủy / KGD</span>
                       </button>
                     )}
 
@@ -1762,6 +1956,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                   <option value="pending">⏳ Chờ giao (Mặc định)</option>
                   <option value="delivering">🚚 Đang giao</option>
                   <option value="completed">✅ Hoàn thành</option>
+                  <option value="undeliverable">⚠️ Không giao được</option>
                   <option value="cancelled">❌ Đã hủy</option>
                 </select>
               </div>
@@ -2008,22 +2203,37 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                   disabled={selectedOrderIds.length === 0}
                   onClick={handleBatchCancel}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  title="Đánh dấu các đơn đã chọn là ĐÃ HỦY (không tính công nợ, không xuất kho)"
+                  title="Đánh dấu các đơn đã chọn là ĐÃ HỦY (mã HUY-YYMMDD-STT, không tính công nợ, không xuất kho)"
                 >
                   <Ban className="w-3.5 h-3.5" />
                   <span>Đánh dấu Hủy ({selectedOrderIds.length})</span>
                 </button>
 
+                {/* Batch Undeliverable Orders (Đánh dấu Không giao được) */}
+                <button
+                  type="button"
+                  disabled={selectedOrderIds.length === 0}
+                  onClick={handleBatchUndeliverable}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-yellow-50 text-yellow-900 hover:bg-yellow-100 border border-yellow-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title="Đánh dấu các đơn đã chọn là KHÔNG GIAO ĐƯỢC (mã KGD-YYMMDD-STT, không tính công nợ, không xuất kho)"
+                >
+                  <PackageX className="w-3.5 h-3.5 text-yellow-700" />
+                  <span>Không giao được ({selectedOrderIds.length})</span>
+                </button>
+
                 {/* Batch Restore Orders (Khôi phục đơn) */}
-                {selectedOrderIds.some((id) => orders.find((o) => o.id === id)?.deliveryStatus === 'cancelled') && (
+                {selectedOrderIds.some((id) => {
+                  const st = orders.find((o) => o.id === id)?.deliveryStatus;
+                  return st === 'cancelled' || st === 'undeliverable';
+                }) && (
                   <button
                     type="button"
                     onClick={handleBatchRestore}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-300 cursor-pointer"
-                    title="Khôi phục các đơn đã hủy về trạng thái Chờ giao"
+                    title="Khôi phục các đơn đã hủy hoặc không giao được về trạng thái Chờ giao"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Khôi phục đơn đã hủy</span>
+                    <span>Khôi phục đơn đã hủy / KGD</span>
                   </button>
                 )}
 
@@ -2315,6 +2525,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       const hasUncatalogedProds = uncatalogedItemCodes.length > 0;
                       const isOrderRedFlagged = isCustomerUncataloged || hasUncatalogedProds;
                       const isCancelled = order.deliveryStatus === 'cancelled';
+                      const isUndeliverable = order.deliveryStatus === 'undeliverable';
                       const normalizedOrdCode = String(order.orderCode || '').trim().toUpperCase();
                       const isDuplicateOrderCode = Boolean(normalizedOrdCode && duplicateOrderCodes.has(normalizedOrdCode));
 
@@ -2322,7 +2533,9 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                         <tr
                           key={order.id}
                           className={`transition-colors ${
-                            isCancelled
+                            isUndeliverable
+                              ? 'bg-yellow-50/90 hover:bg-yellow-100/80 border-l-4 border-l-yellow-500'
+                              : isCancelled
                               ? 'bg-slate-50/80 opacity-75 hover:bg-slate-100/80 border-l-4 border-l-rose-400'
                               : isDuplicateOrderCode
                               ? 'bg-rose-50/60 hover:bg-rose-100/60 border-l-4 border-l-rose-600'
@@ -2358,12 +2571,16 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   setIsDetailModalOpen(true);
                                 }}
                                 className={`inline-flex items-center gap-1 hover:underline cursor-pointer group text-left ${
-                                  isDuplicateOrderCode
+                                  isUndeliverable
+                                    ? 'line-through text-yellow-800 hover:text-yellow-950 font-bold'
+                                    : isCancelled
+                                    ? 'line-through text-slate-500'
+                                    : isDuplicateOrderCode
                                     ? 'text-rose-700 font-bold'
                                     : isEnterprise
                                     ? 'hover:text-[#059669]'
                                     : 'hover:text-blue-900'
-                                } ${isCancelled ? 'line-through text-slate-500' : ''}`}
+                                }`}
                                 title="Bấm để xem chi tiết đơn hàng"
                               >
                                 <span>{order.orderCode}</span>
@@ -2378,6 +2595,14 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                 >
                                   <AlertTriangle className="w-3 h-3 shrink-0" />
                                   Trùng mã đơn
+                                </span>
+                              )}
+                              {isUndeliverable && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-yellow-200 text-yellow-950 border border-yellow-400"
+                                  title="Đơn hàng Không giao được: không trừ tồn kho và không tính vào công nợ"
+                                >
+                                  KHÔNG GIAO ĐƯỢC
                                 </span>
                               )}
                               {isCancelled && (
@@ -2437,7 +2662,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                             )}
                           </td>
                           <td className={`${isEnterprise ? 'py-3 px-3.5 font-semibold text-[#0F172A]' : 'p-3 font-black text-slate-900'} text-right tabular-nums`}>
-                            {isCancelled ? (
+                            {isUndeliverable ? (
+                              <span className="line-through text-yellow-800 font-semibold" title="Đơn hàng không giao được - không tính doanh thu">
+                                {formatCurrency(order.totalAmount)}
+                              </span>
+                            ) : isCancelled ? (
                               <span className="line-through text-slate-400 font-semibold" title="Đơn hàng đã hủy - không tính doanh thu">
                                 {formatCurrency(order.totalAmount)}
                               </span>
@@ -2449,7 +2678,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                             {formatCurrency(order.paidAmount)}
                           </td>
                           <td className={`${isEnterprise ? 'py-3 px-3.5 font-medium' : 'p-3 font-semibold'} text-right tabular-nums`}>
-                            {isCancelled ? (
+                            {isUndeliverable ? (
+                              <span className="text-yellow-900 font-semibold text-xs bg-yellow-100 border border-yellow-300 px-2 py-0.5 rounded">
+                                0 đ (KGD)
+                              </span>
+                            ) : isCancelled ? (
                               <span className="text-slate-400 font-medium text-xs bg-slate-100 px-2 py-0.5 rounded">
                                 0 đ (Đã hủy)
                               </span>
@@ -2488,6 +2721,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                     ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]'
                                     : order.deliveryStatus === 'completed'
                                     ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                                    : order.deliveryStatus === 'undeliverable'
+                                    ? 'bg-yellow-200 text-yellow-950 border border-yellow-400 font-bold'
                                     : 'bg-[#FFF1F2] text-[#BE123C] border border-[#FECDD3]'
                                   : order.deliveryStatus === 'pending'
                                   ? 'bg-amber-100 text-amber-800 py-1 font-bold'
@@ -2495,6 +2730,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   ? 'bg-blue-100 text-blue-800 py-1 font-bold'
                                   : order.deliveryStatus === 'completed'
                                   ? 'bg-emerald-100 text-emerald-800 py-1 font-bold'
+                                  : order.deliveryStatus === 'undeliverable'
+                                  ? 'bg-yellow-200 text-yellow-950 border border-yellow-400 py-1 font-bold'
                                   : 'bg-rose-100 text-rose-800 py-1 font-bold'
                               }`}
                             >
@@ -2504,6 +2741,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                 ? 'Đang giao'
                                 : order.deliveryStatus === 'completed'
                                 ? 'Hoàn thành'
+                                : order.deliveryStatus === 'undeliverable'
+                                ? 'Không giao được'
                                 : 'Đã hủy'}
                             </span>
                           </td>
@@ -2564,7 +2803,10 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                 </button>
 
                                 {/* Quick Complete - CHỈ TÀI KHOẢN ADMIN */}
-                                {isAdmin && order.deliveryStatus !== 'completed' && order.deliveryStatus !== 'cancelled' && (
+                                {isAdmin &&
+                                  order.deliveryStatus !== 'completed' &&
+                                  order.deliveryStatus !== 'cancelled' &&
+                                  order.deliveryStatus !== 'undeliverable' && (
                                   <button
                                     type="button"
                                     onClick={() => handleQuickCompleteOrder(order)}
@@ -2619,9 +2861,25 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                         ? 'text-amber-600 hover:text-emerald-600 hover:bg-emerald-50'
                                         : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
                                     }`}
-                                    title={isCancelled ? 'Khôi phục đơn hàng' : 'Đánh dấu hủy đơn hàng (không trừ kho, không tính nợ)'}
+                                    title={isCancelled ? 'Khôi phục đơn hàng' : 'Đánh dấu hủy đơn hàng (HUY-YYMMDD-STT, không trừ kho, không tính nợ)'}
                                   >
                                     {isCancelled ? <RotateCcw className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
+                                  </button>
+                                )}
+
+                                {/* Toggle Undeliverable / Restore */}
+                                {!(order.deliveryStatus === 'completed' && !isAdmin) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleUndeliverableOrder(order)}
+                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                      isUndeliverable
+                                        ? 'text-yellow-700 hover:text-emerald-600 hover:bg-emerald-50'
+                                        : 'text-slate-400 hover:text-yellow-700 hover:bg-yellow-50'
+                                    }`}
+                                    title={isUndeliverable ? 'Khôi phục đơn Không giao được' : 'Đánh dấu Không giao được (KGD-YYMMDD-STT, không trừ kho, không tính nợ)'}
+                                  >
+                                    {isUndeliverable ? <RotateCcw className="w-4 h-4" /> : <PackageX className="w-4 h-4" />}
                                   </button>
                                 )}
 
@@ -3145,6 +3403,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             setIsPrintModalOpen(true);
           }}
           onToggleCancel={handleToggleCancelOrder}
+          onToggleUndeliverable={handleToggleUndeliverableOrder}
         />
       )}
 
@@ -3277,7 +3536,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
 
             {isAdmin &&
               openRowMenuOrder.deliveryStatus !== 'completed' &&
-              openRowMenuOrder.deliveryStatus !== 'cancelled' && (
+              openRowMenuOrder.deliveryStatus !== 'cancelled' &&
+              openRowMenuOrder.deliveryStatus !== 'undeliverable' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -3337,30 +3597,57 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             </button>
 
             {!(openRowMenuOrder.deliveryStatus === 'completed' && !isAdmin) && (
-              <button
-                type="button"
-                onClick={() => {
-                  handleToggleCancelOrder(openRowMenuOrder);
-                  setOpenRowMenu(null);
-                }}
-                className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left font-medium cursor-pointer ${
-                  openRowMenuOrder.deliveryStatus === 'cancelled'
-                    ? 'hover:bg-[#ECFDF5] text-[#047857]'
-                    : 'hover:bg-[#FFF1F2] text-[#BE123C]'
-                }`}
-              >
-                {openRowMenuOrder.deliveryStatus === 'cancelled' ? (
-                  <>
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Khôi phục đơn hàng</span>
-                  </>
-                ) : (
-                  <>
-                    <Ban className="w-3.5 h-3.5" />
-                    <span>Đánh dấu Hủy đơn</span>
-                  </>
-                )}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleToggleCancelOrder(openRowMenuOrder);
+                    setOpenRowMenu(null);
+                  }}
+                  className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left font-medium cursor-pointer ${
+                    openRowMenuOrder.deliveryStatus === 'cancelled'
+                      ? 'hover:bg-[#ECFDF5] text-[#047857]'
+                      : 'hover:bg-[#FFF1F2] text-[#BE123C]'
+                  }`}
+                >
+                  {openRowMenuOrder.deliveryStatus === 'cancelled' ? (
+                    <>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Khôi phục đơn hủy</span>
+                    </>
+                  ) : (
+                    <>
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>Đánh dấu Hủy đơn</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleToggleUndeliverableOrder(openRowMenuOrder);
+                    setOpenRowMenu(null);
+                  }}
+                  className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left font-medium cursor-pointer ${
+                    openRowMenuOrder.deliveryStatus === 'undeliverable'
+                      ? 'hover:bg-[#ECFDF5] text-[#047857]'
+                      : 'hover:bg-yellow-50 text-yellow-800'
+                  }`}
+                >
+                  {openRowMenuOrder.deliveryStatus === 'undeliverable' ? (
+                    <>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Khôi phục đơn KGD</span>
+                    </>
+                  ) : (
+                    <>
+                      <PackageX className="w-3.5 h-3.5" />
+                      <span>Không giao được</span>
+                    </>
+                  )}
+                </button>
+              </>
             )}
 
             {currentUser.role === 'admin' && (

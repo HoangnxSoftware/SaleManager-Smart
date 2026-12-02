@@ -110,7 +110,7 @@ export function calculateCurrentInventory(
 
   // Sort orders chronologically to consume FIFO lots
   const sortedOrders = [...orders]
-    .filter(o => o.deliveryStatus !== 'cancelled' && (!excludeOrderId || o.id !== excludeOrderId) && (!targetDate || toYMD(o.orderDate) <= targetDate))
+    .filter(o => o.deliveryStatus !== 'cancelled' && o.deliveryStatus !== 'undeliverable' && (!excludeOrderId || o.id !== excludeOrderId) && (!targetDate || toYMD(o.orderDate) <= targetDate))
     .sort((a, b) => a.orderDate.localeCompare(b.orderDate) || (a.createdAt || '').localeCompare(b.createdAt || ''));
 
   // Deduct all non-cancelled orders
@@ -263,6 +263,7 @@ export function getMaxStockCostUpToDate(
     .filter(
       (o) =>
         o.deliveryStatus !== 'cancelled' &&
+        o.deliveryStatus !== 'undeliverable' &&
         o.id !== excludeOrderId &&
         o.orderDate <= orderDate
     )
@@ -424,7 +425,7 @@ export function generateInventoryReport(
 
   // Identify orders inside the selected date range
   const ordersInPeriod = orders.filter(
-    ord => ord.deliveryStatus !== 'cancelled' && ord.orderDate >= startDate && ord.orderDate <= endDate
+    ord => ord.deliveryStatus !== 'cancelled' && ord.deliveryStatus !== 'undeliverable' && ord.orderDate >= startDate && ord.orderDate <= endDate
   ).sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderCode.localeCompare(b.orderCode));
 
   const orderCodes = ordersInPeriod.map(o => o.orderCode);
@@ -460,7 +461,7 @@ export function generateInventoryReport(
     // 2. Orders before period (Export before startDate)
     let exportBefore = 0;
     for (const ord of orders) {
-      if (ord.deliveryStatus !== 'cancelled' && ord.orderDate < startDate) {
+      if (ord.deliveryStatus !== 'cancelled' && ord.deliveryStatus !== 'undeliverable' && ord.orderDate < startDate) {
         for (const item of ord.items) {
           if (item.productCode === prod.code) {
             exportBefore += item.quantity;
@@ -576,7 +577,7 @@ export function generateProfitReport(
 
   // Chronologically sort all orders to consume lots in FIFO order
   const sortedAllOrders = [...orders]
-    .filter(o => o.deliveryStatus !== 'cancelled')
+    .filter(o => o.deliveryStatus !== 'cancelled' && o.deliveryStatus !== 'undeliverable')
     .sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderCode.localeCompare(b.orderCode));
 
   const reportItems: ProfitReportItem[] = [];
@@ -680,7 +681,7 @@ export function generateFifoCostDetailsReport(
   const lotsByProduct = buildFifoLots(products, purchases);
 
   const sortedAllOrders = [...orders]
-    .filter(o => o.deliveryStatus !== 'cancelled')
+    .filter(o => o.deliveryStatus !== 'cancelled' && o.deliveryStatus !== 'undeliverable')
     .sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderCode.localeCompare(b.orderCode));
 
   const rows: FifoCostDetailRow[] = [];
@@ -794,7 +795,7 @@ export function autoRecalculateOrderPrices(
     if (targetSet && !targetSet.has(ord.id)) {
       return ord;
     }
-    if (ord.deliveryStatus === 'cancelled') {
+    if (ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable') {
       return ord;
     }
 
@@ -993,7 +994,7 @@ export function generateInventoryDetailReport(
   }
 
   for (const ord of orders) {
-    if (ord.deliveryStatus === 'cancelled') continue;
+    if (ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable') continue;
     const ordDate = toYMD(ord.orderDate);
     for (const item of ord.items || []) {
       const prod = productMap.get(item.productCode);

@@ -236,7 +236,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
   // Valid orders within date range
   const filteredOrders = useMemo(() => {
     return (data.orders || []).filter((o) => {
-      if (o.deliveryStatus === 'cancelled') return false;
+      if (o.deliveryStatus === 'cancelled' || o.deliveryStatus === 'undeliverable') return false;
       const d = o.orderDate || '';
       if (startDate && d < startDate) return false;
       if (endDate && d > endDate) return false;

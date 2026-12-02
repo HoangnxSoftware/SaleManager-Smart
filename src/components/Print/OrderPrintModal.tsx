@@ -368,7 +368,7 @@ function generateOrderPrintHtml(
             ${
               cfg.showCreatorAndStatus
                 ? `<div><strong>Người lập đơn:</strong> ${escapeHtml(order.createdByName)}</div>
-                   <div><strong>Trạng thái giao:</strong> ${order.deliveryStatus === 'pending' ? 'Chờ giao' : order.deliveryStatus === 'delivering' ? 'Đang giao' : order.deliveryStatus === 'completed' ? 'Hoàn thành' : 'Đã hủy'}</div>`
+                   <div><strong>Trạng thái giao:</strong> ${order.deliveryStatus === 'pending' ? 'Chờ giao' : order.deliveryStatus === 'delivering' ? 'Đang giao' : order.deliveryStatus === 'completed' ? 'Hoàn thành' : order.deliveryStatus === 'undeliverable' ? 'Không giao được' : 'Đã hủy'}</div>`
                 : ''
             }
             ${
@@ -1054,6 +1054,8 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
                             ? 'Đang giao'
                             : order.deliveryStatus === 'completed'
                             ? 'Hoàn thành'
+                            : order.deliveryStatus === 'undeliverable'
+                            ? 'Không giao được'
                             : 'Đã hủy'}
                         </p>
                       </>
