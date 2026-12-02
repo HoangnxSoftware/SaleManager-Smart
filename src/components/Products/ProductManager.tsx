@@ -8,6 +8,7 @@ import {
 } from '../../services/excelService';
 import { calculateCurrentInventory } from '../../services/fifo';
 import { ProductModal } from './ProductModal';
+import { ProductInventoryDetailModal } from './ProductInventoryDetailModal';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
 import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -105,6 +106,7 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [detailLedgerProduct, setDetailLedgerProduct] = useState<Product | null>(null);
 
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(() => {
     try {
@@ -1086,7 +1088,21 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                           )}
                         </td>
                       )}
-                      <td className={`p-3 font-mono font-bold ${stock < 0 ? 'text-red-600' : 'text-indigo-700'}`}>{p.code}</td>
+                      <td className="p-3 font-mono font-bold">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDetailLedgerProduct(p);
+                          }}
+                          className={`font-mono font-bold hover:underline cursor-pointer text-left ${
+                            stock < 0 ? 'text-red-600 hover:text-red-700' : 'text-indigo-700 hover:text-indigo-900'
+                          }`}
+                          title="Bấm để xem chi tiết xuất nhập tồn của mặt hàng này"
+                        >
+                          {p.code}
+                        </button>
+                      </td>
                       {isColVisible('reconciliationCode') && (
                         <td className="p-3 font-mono text-slate-700 whitespace-nowrap">{p.reconciliationCode || '—'}</td>
                       )}
@@ -1273,6 +1289,17 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
           items={productImportCheckItems}
           onConfirm={handleConfirmProductImport}
           onCancel={() => setProductImportModalOpen(false)}
+        />
+      )}
+      {/* Product Inventory Detail Modal */}
+      {detailLedgerProduct && (
+        <ProductInventoryDetailModal
+          isOpen={true}
+          product={detailLedgerProduct}
+          products={products}
+          purchases={purchases}
+          orders={orders}
+          onClose={() => setDetailLedgerProduct(null)}
         />
       )}
     </div>

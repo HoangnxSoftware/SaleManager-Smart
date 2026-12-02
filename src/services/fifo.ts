@@ -881,3 +881,327 @@ export function autoRecalculateOrderPrices(
 
   return { updatedOrders, affectedCount };
 }
+
+export interface InventoryMovementRow {
+  id: string;
+  date: string;
+  docNo: string;
+  type: 'import' | 'export';
+  partnerCode: string;
+  partnerName: string;
+  productCode: string;
+  productName: string;
+  description: string;
+  unitCost: number;
+  importQty: number;
+  importAmount: number;
+  exportQty: number;
+  exportAmount: number;
+  balanceQty: number;
+  balanceAmount: number;
+  salePrice: number;
+  revenue: number;
+  profit: number;
+}
+
+export interface ProductInventoryDetail {
+  productCode: string;
+  productName: string;
+  saleUnit: string;
+  purchaseUnit: string;
+  conversionRate: number;
+  beginningQty: number;
+  beginningValue: number;
+  periodImportQty: number;
+  periodImportAmount: number;
+  periodExportQty: number;
+  periodExportAmount: number;
+  periodRevenue: number;
+  periodProfit: number;
+  endingQty: number;
+  endingValue: number;
+  movements: InventoryMovementRow[];
+}
+
+/**
+ * Generates chronological FIFO Inventory Detail Report (Sổ chi tiết Xuất - Nhập - Tồn)
+ * for all products or a single product over [startDate, endDate].
+ */
+export function generateInventoryDetailReport(
+  startDate: string,
+  endDate: string,
+  data: AppData,
+  filterProductCode?: string
+): ProductInventoryDetail[] {
+  const { products, purchases, orders } = data;
+  const toYMD = (d?: string | null) => (d ? d.slice(0, 10) : '');
+  const startYMD = toYMD(startDate);
+  const endYMD = toYMD(endDate);
+
+  const targetProducts = filterProductCode
+    ? products.filter((p) => p.code === filterProductCode)
+    : products;
+
+  interface RawEvent {
+    id: string;
+    kind: 'import' | 'export';
+    date: string;
+    createdAt: string;
+    docNo: string;
+    partnerCode: string;
+    partnerName: string;
+    qty: number;
+    unitCost: number;
+    amount: number;
+    salePrice: number;
+    revenue: number;
+  }
+
+  // Group events by productCode in one pass
+  const eventsByProduct = new Map<string, RawEvent[]>();
+  const productMap = new Map<string, Product>();
+  targetProducts.forEach((p) => {
+    productMap.set(p.code, p);
+    eventsByProduct.set(p.code, []);
+  });
+
+  for (const bill of purchases) {
+    const billDate = toYMD(bill.purchaseDate);
+    for (const item of bill.items || []) {
+      const prod = productMap.get(item.productCode);
+      if (!prod) continue;
+      const conversion = prod.conversionRate && prod.conversionRate > 0 ? prod.conversionRate : 1;
+      const qtyInSaleUnit = Number(item.quantity || 0) * conversion;
+      const costPerSaleUnit = Number(item.unitPrice || 0) / conversion;
+      const amount = qtyInSaleUnit * costPerSaleUnit;
+
+      eventsByProduct.get(prod.code)!.push({
+        id: `imp-${bill.id}-${item.id}`,
+        kind: 'import',
+        date: billDate,
+        createdAt: bill.createdAt || '',
+        docNo: bill.billNo || '',
+        partnerCode: bill.supplierCode || '',
+        partnerName: bill.supplierName || '',
+        qty: qtyInSaleUnit,
+        unitCost: costPerSaleUnit,
+        amount,
+        salePrice: 0,
+        revenue: 0,
+      });
+    }
+  }
+
+  for (const ord of orders) {
+    if (ord.deliveryStatus === 'cancelled') continue;
+    const ordDate = toYMD(ord.orderDate);
+    for (const item of ord.items || []) {
+      const prod = productMap.get(item.productCode);
+      if (!prod) continue;
+      const qty = Number(item.quantity || 0);
+      const preTaxPrice = Number(item.preTaxPrice || 0);
+      const netRevenue = qty * preTaxPrice - Number(item.itemDiscount || 0);
+
+      eventsByProduct.get(prod.code)!.push({
+        id: `exp-${ord.id}-${item.id}`,
+        kind: 'export',
+        date: ordDate,
+        createdAt: ord.createdAt || '',
+        docNo: ord.orderCode || '',
+        partnerCode: ord.customerCode || '',
+        partnerName: ord.customerName || '',
+        qty,
+        unitCost: 0,
+        amount: 0,
+        salePrice: preTaxPrice,
+        revenue: netRevenue,
+      });
+    }
+  }
+
+  const results: ProductInventoryDetail[] = [];
+
+  for (const prod of targetProducts) {
+    const conversionRate = prod.conversionRate && prod.conversionRate > 0 ? prod.conversionRate : 1;
+    const events = eventsByProduct.get(prod.code) || [];
+
+    // Sort chronologically: date ASC, imports before exports on same date, createdAt ASC, docNo ASC
+    events.sort((a, b) => {
+      const d = a.date.localeCompare(b.date);
+      if (d !== 0) return d;
+      if (a.kind !== b.kind) return a.kind === 'import' ? -1 : 1;
+      const c = a.createdAt.localeCompare(b.createdAt);
+      if (c !== 0) return c;
+      return a.docNo.localeCompare(b.docNo);
+    });
+
+    const lots: Array<{ remainingQty: number; unitCost: number }> = [];
+    let runningQty = 0;
+
+    const computeRunningValue = (): number => {
+      if (runningQty <= 0) return 0;
+      let val = 0;
+      let remainingLotsQty = 0;
+      for (const lot of lots) {
+        if (lot.remainingQty > 0) {
+          val += lot.remainingQty * lot.unitCost;
+          remainingLotsQty += lot.remainingQty;
+        }
+      }
+      if (runningQty > remainingLotsQty) {
+        const latestLot = lots[lots.length - 1];
+        const fallbackUnitCost = latestLot ? latestLot.unitCost : 0;
+        val += (runningQty - remainingLotsQty) * fallbackUnitCost;
+      }
+      return Math.max(0, Math.round(val));
+    };
+
+    const applyExport = (qty: number, date: string): { unitCost: number; exportAmount: number } => {
+      let needed = qty;
+      let rawCost = 0;
+      for (const lot of lots) {
+        if (needed <= 0) break;
+        if (lot.remainingQty > 0) {
+          const take = Math.min(lot.remainingQty, needed);
+          rawCost += take * lot.unitCost;
+          lot.remainingQty -= take;
+          needed -= take;
+        }
+      }
+      if (needed > 0) {
+        const fallbackCost = getHighestCostUpToDate(prod.code, date, products, purchases);
+        rawCost += needed * fallbackCost;
+      }
+      const unitCost = qty > 0 ? rawCost / qty : 0;
+      return { unitCost, exportAmount: Math.round(rawCost) };
+    };
+
+    let beginningCaptured = !startYMD;
+    let beginningQty = 0;
+    let beginningValue = 0;
+
+    let periodImportQty = 0;
+    let periodImportAmount = 0;
+    let periodExportQty = 0;
+    let periodExportAmount = 0;
+    let periodRevenue = 0;
+    let periodProfit = 0;
+    const movements: InventoryMovementRow[] = [];
+
+    for (const ev of events) {
+      if (startYMD && ev.date < startYMD) {
+        if (ev.kind === 'import') {
+          lots.push({ remainingQty: ev.qty, unitCost: ev.unitCost });
+          runningQty += ev.qty;
+        } else {
+          applyExport(ev.qty, ev.date);
+          runningQty -= ev.qty;
+        }
+        continue;
+      }
+
+      if (!beginningCaptured) {
+        beginningQty = runningQty;
+        beginningValue = computeRunningValue();
+        beginningCaptured = true;
+      }
+
+      if (endYMD && ev.date > endYMD) {
+        break;
+      }
+
+      if (ev.kind === 'import') {
+        lots.push({ remainingQty: ev.qty, unitCost: ev.unitCost });
+        runningQty += ev.qty;
+        const impAmt = Math.round(ev.amount);
+        const balAmt = computeRunningValue();
+        periodImportQty += ev.qty;
+        periodImportAmount += impAmt;
+
+        movements.push({
+          id: ev.id,
+          date: ev.date,
+          docNo: ev.docNo,
+          type: 'import',
+          partnerCode: ev.partnerCode,
+          partnerName: ev.partnerName,
+          productCode: prod.code,
+          productName: prod.name,
+          description: `Nhập kho hàng hóa theo phiếu ${ev.docNo}${ev.partnerName ? ` của ${ev.partnerName}` : ''}`,
+          unitCost: ev.unitCost,
+          importQty: ev.qty,
+          importAmount: impAmt,
+          exportQty: 0,
+          exportAmount: 0,
+          balanceQty: runningQty,
+          balanceAmount: balAmt,
+          salePrice: 0,
+          revenue: 0,
+          profit: 0,
+        });
+      } else {
+        const { unitCost, exportAmount } = applyExport(ev.qty, ev.date);
+        runningQty -= ev.qty;
+        const balAmt = computeRunningValue();
+        const revRounded = Math.round(ev.revenue);
+        const profitRounded = revRounded - exportAmount;
+        periodExportQty += ev.qty;
+        periodExportAmount += exportAmount;
+        periodRevenue += revRounded;
+        periodProfit += profitRounded;
+
+        movements.push({
+          id: ev.id,
+          date: ev.date,
+          docNo: ev.docNo,
+          type: 'export',
+          partnerCode: ev.partnerCode,
+          partnerName: ev.partnerName,
+          productCode: prod.code,
+          productName: prod.name,
+          description: `Xuất kho bán hàng theo đơn ${ev.docNo}${ev.partnerName ? ` cho ${ev.partnerName}` : ''}`,
+          unitCost,
+          importQty: 0,
+          importAmount: 0,
+          exportQty: ev.qty,
+          exportAmount,
+          balanceQty: runningQty,
+          balanceAmount: balAmt,
+          salePrice: ev.salePrice,
+          revenue: revRounded,
+          profit: profitRounded,
+        });
+      }
+    }
+
+    if (!beginningCaptured) {
+      beginningQty = runningQty;
+      beginningValue = computeRunningValue();
+    }
+
+    const endingQty = runningQty;
+    const endingValue = computeRunningValue();
+
+    results.push({
+      productCode: prod.code,
+      productName: prod.name,
+      saleUnit: prod.saleUnit,
+      purchaseUnit: prod.purchaseUnit,
+      conversionRate,
+      beginningQty,
+      beginningValue,
+      periodImportQty,
+      periodImportAmount,
+      periodExportQty,
+      periodExportAmount,
+      periodRevenue,
+      periodProfit,
+      endingQty,
+      endingValue,
+      movements,
+    });
+  }
+
+  return results;
+}
+

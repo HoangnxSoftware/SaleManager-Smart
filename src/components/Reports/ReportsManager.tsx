@@ -26,9 +26,11 @@ import {
   Edit,
   Edit3,
   Users,
-  RotateCcw
+  RotateCcw,
+  ClipboardList
 } from 'lucide-react';
 import { CustomerSalesReport } from './CustomerSalesReport';
+import { InventoryDetailReportTab } from './InventoryDetailReportTab';
 
 interface ReportsManagerProps {
   data: AppData;
@@ -45,7 +47,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
 }) => {
   const isEnterprise = settings?.uiTheme === 'enterprise_minimal';
   const [activeReport, setActiveReport] = useState<
-    'inventory' | 'profit' | 'costDetails' | 'customerSales'
+    'inventory' | 'inventoryDetail' | 'profit' | 'costDetails' | 'customerSales'
   >('inventory');
 
   // Edit Order modal state from Xuat Nhap Kho report
@@ -452,6 +454,18 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setActiveReport('inventoryDetail')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
+                activeReport === 'inventoryDetail'
+                  ? 'bg-[#0D9488] text-white border-2 border-[#0F766E] font-bold shadow-xs'
+                  : 'bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 border border-teal-300 font-semibold'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span>Chi tiết Xuất nhập kho</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveReport('profit')}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
                 activeReport === 'profit'
@@ -488,7 +502,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
             </button>
           </div>
 
-          {activeReport !== 'customerSales' && (
+          {activeReport !== 'customerSales' && activeReport !== 'inventoryDetail' && (
             <button
               type="button"
               onClick={
@@ -528,6 +542,18 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setActiveReport('inventoryDetail')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
+                activeReport === 'inventoryDetail'
+                  ? 'bg-[#0D9488] text-white border-2 border-[#0F766E] font-bold shadow-xs'
+                  : 'bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 border border-teal-300 font-semibold'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span>Chi tiết Xuất nhập kho</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveReport('profit')}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
                 activeReport === 'profit'
@@ -564,7 +590,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
             </button>
           </div>
 
-          {activeReport !== 'customerSales' && (
+          {activeReport !== 'customerSales' && activeReport !== 'inventoryDetail' && (
             <button
               type="button"
               onClick={
@@ -1322,6 +1348,17 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
           data={data}
           startDate={startDate}
           endDate={endDate}
+        />
+      )}
+
+      {/* 5. CHI TIẾT XUẤT NHẬP KHO */}
+      {activeReport === 'inventoryDetail' && (
+        <InventoryDetailReportTab
+          data={data}
+          startDate={startDate}
+          endDate={endDate}
+          uiTheme={settings?.uiTheme}
+          onOpenOrder={onSaveOrder ? handleOpenEditOrder : undefined}
         />
       )}
 
