@@ -32,6 +32,7 @@ import {
   getLocalTodayYMD,
 } from '../../services/orderCodeService';
 import { BatchRegenerateOrderCodeModal } from './BatchRegenerateOrderCodeModal';
+import { BatchUpdateOrderCustomerModal } from './BatchUpdateOrderCustomerModal';
 import { OrderPrintModal } from '../Print/OrderPrintModal';
 import { OrderDetailsTab } from './OrderDetailsTab';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
@@ -262,6 +263,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
 
   const [isRecalcModalOpen, setIsRecalcModalOpen] = useState(false);
   const [isRegenerateCodeModalOpen, setIsRegenerateCodeModalOpen] = useState(false);
+  const [isBatchCustomerModalOpen, setIsBatchCustomerModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [ordersToPrint, setOrdersToPrint] = useState<Order[]>([]);
 
@@ -697,9 +699,18 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       return nextOrd;
     });
 
+    const shouldExportDetails = Boolean(settings.exportOrderDetailsOnBatchComplete);
+    if (shouldExportDetails && updated.length > 0) {
+      exportOrderDetailsToExcel(updated, `HoanThanh_${todayYmd}`);
+    }
+
     onBatchUpdateOrders(updated);
     setSelectedOrderIds([]);
-    alert(`Đã hoàn thành ${updated.length} đơn hàng.`);
+    alert(
+      shouldExportDetails
+        ? `Đã hoàn thành ${updated.length} đơn hàng và tự động tải toàn bộ file Chi tiết đơn hàng (.xlsx) về máy.`
+        : `Đã hoàn thành ${updated.length} đơn hàng.`
+    );
   };
 
   // Single Order Quick Complete (CHỈ TÀI KHOẢN ADMIN)
@@ -1701,10 +1712,18 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                         disabled={selectedOrderIds.length === 0}
                         onClick={handleBatchComplete}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5] border border-[#A7F3D0] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                        title="Tích hoàn thành các đơn hàng đã chọn (Chỉ Admin)"
+                        title={
+                          settings.exportOrderDetailsOnBatchComplete
+                            ? 'Tích hoàn thành các đơn hàng đã chọn và tự động tải file Chi tiết đơn hàng (.xlsx) (Chỉ Admin)'
+                            : 'Tích hoàn thành các đơn hàng đã chọn (Chỉ Admin)'
+                        }
                       >
                         <CheckCircle className="w-3.5 h-3.5" />
-                        <span>Hoàn thành hàng loạt</span>
+                        <span>
+                          {settings.exportOrderDetailsOnBatchComplete
+                            ? 'Hoàn thành hàng loạt (+ Tải chi tiết)'
+                            : 'Hoàn thành hàng loạt'}
+                        </span>
                       </button>
                     ) : (
                       <button
@@ -1717,6 +1736,17 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                         <span>Hoàn thành (Admin)</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      disabled={selectedOrderIds.length === 0}
+                      onClick={() => setIsBatchCustomerModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1] border border-[#99F6E4] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      title="Cập nhật thông tin khách hàng cho các đơn hàng đã chọn"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>Cập nhật thông tin KH ({selectedOrderIds.length})</span>
+                    </button>
 
                     <button
                       type="button"
@@ -2144,10 +2174,18 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     disabled={selectedOrderIds.length === 0}
                     onClick={handleBatchComplete}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    title="Tích hoàn thành các đơn hàng đã chọn (Chỉ Admin)"
+                    title={
+                      settings.exportOrderDetailsOnBatchComplete
+                        ? 'Tích hoàn thành các đơn hàng đã chọn và tự động tải file Chi tiết đơn hàng (.xlsx) (Chỉ Admin)'
+                        : 'Tích hoàn thành các đơn hàng đã chọn (Chỉ Admin)'
+                    }
                   >
                     <CheckCircle className="w-3.5 h-3.5" />
-                    <span>Hoàn thành hàng loạt</span>
+                    <span>
+                      {settings.exportOrderDetailsOnBatchComplete
+                        ? 'Hoàn thành hàng loạt (+ Tải chi tiết)'
+                        : 'Hoàn thành hàng loạt'}
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -2160,6 +2198,18 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     <span>Hoàn thành hàng loạt (Chỉ Admin)</span>
                   </button>
                 )}
+
+                {/* Batch Update Customer Info */}
+                <button
+                  type="button"
+                  disabled={selectedOrderIds.length === 0}
+                  onClick={() => setIsBatchCustomerModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title="Cập nhật thông tin khách hàng cho các đơn hàng đã chọn"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Cập nhật thông tin KH ({selectedOrderIds.length})</span>
+                </button>
 
                 {/* Batch Copy */}
                 <button
@@ -3442,6 +3492,21 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
           onClose={() => setIsRegenerateCodeModalOpen(false)}
           onApply={(updatedOrders) => {
             if (!isAdmin) return;
+            onBatchUpdateOrders(updatedOrders);
+            setSelectedOrderIds([]);
+          }}
+        />
+      )}
+
+      {/* Batch Update Order Customer Info Modal */}
+      {isBatchCustomerModalOpen && selectedOrderIds.length > 0 && (
+        <BatchUpdateOrderCustomerModal
+          isOpen={isBatchCustomerModalOpen}
+          orders={uniqueOrders.filter((o) => selectedOrderIds.includes(o.id))}
+          customers={customers}
+          currentUser={currentUser}
+          onClose={() => setIsBatchCustomerModalOpen(false)}
+          onApply={(updatedOrders) => {
             onBatchUpdateOrders(updatedOrders);
             setSelectedOrderIds([]);
           }}

@@ -37,7 +37,9 @@ import {
   QrCode,
   CheckSquare,
   Palette,
-  LayoutDashboard
+  LayoutDashboard,
+  FileSpreadsheet,
+  Download
 } from 'lucide-react';
 
 interface SettingsManagerProps {
@@ -418,6 +420,16 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     const updated: AppSettings = {
       ...form,
       uiTheme: theme,
+    };
+    setForm(updated);
+    onUpdateSettings(updated);
+  };
+
+  const handleToggleExportOrderDetailsOnBatchComplete = () => {
+    const nextVal = !Boolean(form.exportOrderDetailsOnBatchComplete);
+    const updated: AppSettings = {
+      ...form,
+      exportOrderDetailsOnBatchComplete: nextVal,
     };
     setForm(updated);
     onUpdateSettings(updated);
@@ -1360,6 +1372,98 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
 
         <div className="p-3.5 bg-amber-50/60 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed">
           <span className="font-bold">Ghi chú về quy tắc tạo mã đơn:</span> Khi tạo đơn hàng mới, chỉ các quy tắc <strong>Đang mở</strong> mới được hiển thị để lựa chọn; các quy tắc <strong>Đã khóa</strong> sẽ bị ẩn khỏi danh sách tạo mới đơn hàng (nhưng vẫn giữ nguyên cho các đơn cũ đã tạo). Khi một đơn hàng phía trước bị xóa, hệ thống tự động cập nhật lại các đơn hàng phía sau theo thứ tự tăng dần liên tục của từng quy tắc.
+        </div>
+      </div>
+
+      {/* Section 2.6: Quản lý nút Hoàn thành đơn hàng hàng loạt */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-800 text-base">
+                Quản lý nút Hoàn thành đơn hàng hàng loạt
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Cấu hình chức năng tự động khi nhấn nút <strong>Hoàn thành hàng loạt</strong> tại thẻ <strong>Bán hàng (Đầu ra)</strong>
+              </p>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border self-start sm:self-auto ${
+              form.exportOrderDetailsOnBatchComplete
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {form.exportOrderDetailsOnBatchComplete
+                ? 'ĐANG BẬT TẢI CHI TIẾT ĐƠN'
+                : 'ĐANG TẮT TẢI CHI TIẾT ĐƠN'}
+            </span>
+          </span>
+        </div>
+
+        <div
+          className={`p-4 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+            form.exportOrderDetailsOnBatchComplete
+              ? 'bg-emerald-50/50 border-emerald-200'
+              : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <FileSpreadsheet
+                className={`w-4 h-4 shrink-0 ${
+                  form.exportOrderDetailsOnBatchComplete ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              />
+              <span className="text-sm font-bold text-slate-900">
+                Tải toàn bộ file Chi tiết đơn hàng (.xlsx) về máy đồng thời khi Hoàn thành hàng loạt
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Khi <strong>BẬT</strong> chức năng này, mỗi khi Admin nhấn nút <strong>Hoàn thành hàng loạt</strong> ở thẻ <strong>Bán hàng (Đầu ra)</strong>, phần mềm sẽ tự động xuất và tải file Excel <strong>Chi tiết đơn hàng</strong> của toàn bộ các đơn hàng được chọn về máy, đồng thời chuyển trạng thái các đơn đó sang <strong>Hoàn thành</strong>.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(form.exportOrderDetailsOnBatchComplete)}
+              onClick={handleToggleExportOrderDetailsOnBatchComplete}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-hidden ${
+                form.exportOrderDetailsOnBatchComplete ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+              title={
+                form.exportOrderDetailsOnBatchComplete
+                  ? 'Nhấn để TẮT tự động tải file Chi tiết đơn hàng'
+                  : 'Nhấn để BẬT tự động tải file Chi tiết đơn hàng'
+              }
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition duration-200 ${
+                  form.exportOrderDetailsOnBatchComplete ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleExportOrderDetailsOnBatchComplete}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                form.exportOrderDetailsOnBatchComplete
+                  ? 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                  : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-xs'
+              }`}
+            >
+              {form.exportOrderDetailsOnBatchComplete ? 'Tắt chức năng' : 'Bật chức năng'}
+            </button>
+          </div>
         </div>
       </div>
 

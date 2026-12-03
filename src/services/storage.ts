@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultOrderCodeRuleId: 'rule-dh',
   salesInvoicePrint: DEFAULT_SALES_INVOICE_PRINT_SETTINGS,
   uiTheme: 'classic',
+  exportOrderDetailsOnBatchComplete: false,
 };
 
 export const DEFAULT_OFFICIAL_ADMIN_PASSWORD = 'Joeblack0107@';

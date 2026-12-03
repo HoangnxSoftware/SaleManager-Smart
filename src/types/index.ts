@@ -288,6 +288,7 @@ export interface AppSettings {
   defaultOrderCodeRuleId?: string; // ID quy tắc tạo mã đơn mặc định
   salesInvoicePrint?: SalesInvoicePrintSettings; // Thiết lập in phiếu bán hàng & mã QR
   uiTheme?: UiTheme; // Giao diện hiển thị: classic (Mặc định) hoặc modern_saas (SaaS Hiện đại)
+  exportOrderDetailsOnBatchComplete?: boolean; // Tự động tải file Chi tiết đơn hàng khi nhấn Hoàn thành hàng loạt
 }
 
 export interface DatabaseProfile {
