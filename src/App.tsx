@@ -1361,6 +1361,13 @@ export default function App() {
   };
 
   const handleResetEmptyData = () => {
+    if (currentUser?.role !== 'admin') {
+      setGlobalBanner({
+        type: 'error',
+        message: '⚠️ BẠN KHÔNG CÓ QUYỀN: Chỉ tài khoản Admin mới được phép làm trống cơ sở dữ liệu!',
+      });
+      return;
+    }
     const empty = getEmptyData({
       databaseId: selectedDbId,
       companyName: data.settings.companyName,
@@ -1376,6 +1383,13 @@ export default function App() {
   };
 
   const handleResetSampleData = () => {
+    if (currentUser?.role !== 'admin') {
+      setGlobalBanner({
+        type: 'error',
+        message: '⚠️ BẠN KHÔNG CÓ QUYỀN: Chỉ tài khoản Admin mới được phép khôi phục dữ liệu mẫu Demo!',
+      });
+      return;
+    }
     const sample = getSampleData();
     setData(sample);
     saveData(sample, DEMO_DATABASE_ID);
@@ -2185,6 +2199,7 @@ export default function App() {
           {currentTab === 'settings' && (
             <SettingsManager
               data={data}
+              currentUser={currentUser}
               onUpdateSettings={handleUpdateSettings}
               onRestoreFromSheets={(restored) => {
                 skipNextAutoPushRef.current = true;

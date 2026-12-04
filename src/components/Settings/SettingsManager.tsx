@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AppData, AppSettings, InitialSheetLoadStatus, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings, UiTheme } from '../../types';
+import { AppData, AppSettings, AppUser, InitialSheetLoadStatus, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings, UiTheme } from '../../types';
 import { syncDataToGoogleSheets, loadDataFromGoogleSheets, getAccessToken, googleSignIn } from '../../services/googleDriveSheets';
 import { DEFAULT_ORDER_CODE_RULES, formatOrderCode } from '../../services/orderCodeService';
 import {
@@ -44,6 +44,7 @@ import {
 
 interface SettingsManagerProps {
   data: AppData;
+  currentUser?: AppUser | null;
   onUpdateSettings: (settings: AppSettings) => void;
   onRestoreFromSheets: (restoredData: AppData) => void;
   onResetEmptyData: () => void;
@@ -62,6 +63,7 @@ interface SettingsManagerProps {
 
 export const SettingsManager: React.FC<SettingsManagerProps> = ({
   data,
+  currentUser,
   onUpdateSettings,
   onRestoreFromSheets,
   onResetEmptyData,
@@ -78,6 +80,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
   onRetryInitialPull,
 }) => {
   const confirm = useConfirm();
+  const isAdmin = currentUser?.role === 'admin';
   const [form, setForm] = useState<AppSettings>({ ...data.settings });
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
@@ -2356,52 +2359,113 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
         </div>
       </div>
 
-      {/* Section 4: Database reset options */}
+      {/* Section 4: Database reset options (CHỈ DÀNH CHO TÀI KHOẢN ADMIN) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-          <Database className="w-5 h-5 text-rose-600" />
-          <h3 className="font-bold text-slate-800 text-base">
-            Quản lý Dữ liệu Hệ thống (Reset & Khởi tạo)
-          </h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Database className="w-5 h-5 text-rose-600" />
+            <h3 className="font-bold text-slate-800 text-base">
+              Quản lý Dữ liệu Hệ thống (Reset & Khởi tạo)
+            </h3>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border self-start sm:self-auto ${
+              isAdmin
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : 'bg-amber-50 text-amber-800 border-amber-200'
+            }`}
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>Chỉ dành cho tài khoản Admin</span>
+          </span>
         </div>
 
+        {!isAdmin && (
+          <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 flex items-center gap-2.5 text-xs text-amber-900">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Tài khoản hiện tại không có quyền sử dụng chức năng <strong>Reset & Khởi tạo dữ liệu hệ thống</strong>. Vui lòng đăng nhập bằng tài khoản <strong>Admin</strong> để thực hiện thao tác này.
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/50 flex flex-col justify-between space-y-3">
+          <div
+            className={`p-4 rounded-xl border flex flex-col justify-between space-y-3 ${
+              isAdmin
+                ? 'border-rose-200 bg-rose-50/50'
+                : 'border-slate-200 bg-slate-50/60 opacity-70'
+            }`}
+          >
             <div>
-              <h4 className="font-bold text-rose-900 text-sm">Tạo dữ liệu mới trống</h4>
-              <p className="text-xs text-rose-700 mt-1 leading-relaxed">
+              <h4 className={`font-bold text-sm ${isAdmin ? 'text-rose-900' : 'text-slate-600'}`}>
+                Tạo dữ liệu mới trống
+              </h4>
+              <p className={`text-xs mt-1 leading-relaxed ${isAdmin ? 'text-rose-700' : 'text-slate-500'}`}>
                 Xóa toàn bộ khách hàng, sản phẩm, phiếu nhập và đơn hàng. Hệ thống sẽ ở trạng thái trắng để bắt đầu đưa dữ liệu thực tế vào.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowConfirmResetEmpty(true)}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs self-start cursor-pointer shadow-sm"
-            >
-              Làm trống toàn bộ cơ sở dữ liệu
-            </button>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setShowConfirmResetEmpty(true)}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs self-start cursor-pointer shadow-sm"
+              >
+                Làm trống toàn bộ cơ sở dữ liệu
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-200 text-slate-500 font-bold text-xs self-start cursor-not-allowed"
+                title="Chỉ tài khoản Admin mới được phép thực hiện chức năng này"
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Làm trống toàn bộ cơ sở dữ liệu (Chỉ Admin)</span>
+              </button>
+            )}
           </div>
 
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3">
+          <div
+            className={`p-4 rounded-xl border flex flex-col justify-between space-y-3 ${
+              isAdmin
+                ? 'border-slate-200 bg-slate-50'
+                : 'border-slate-200 bg-slate-50/60 opacity-70'
+            }`}
+          >
             <div>
-              <h4 className="font-bold text-slate-900 text-sm">Khôi phục dữ liệu mẫu ban đầu</h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+              <h4 className={`font-bold text-sm ${isAdmin ? 'text-slate-900' : 'text-slate-600'}`}>
+                Khôi phục dữ liệu mẫu ban đầu
+              </h4>
+              <p className={`text-xs mt-1 leading-relaxed ${isAdmin ? 'text-slate-600' : 'text-slate-500'}`}>
                 Nạp lại dữ liệu mẫu về thiết bị điện Panasonic, Rạng Đông, Cadivi và các đơn hàng mẫu để kiểm thử tính năng FIFO, in ấn và báo cáo.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowConfirmResetSample(true)}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs self-start cursor-pointer shadow-sm"
-            >
-              Nạp lại dữ liệu mẫu Demo
-            </button>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setShowConfirmResetSample(true)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs self-start cursor-pointer shadow-sm"
+              >
+                Nạp lại dữ liệu mẫu Demo
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-200 text-slate-500 font-bold text-xs self-start cursor-not-allowed"
+                title="Chỉ tài khoản Admin mới được phép thực hiện chức năng này"
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Nạp lại dữ liệu mẫu Demo (Chỉ Admin)</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
 
       {/* Modal Confirm Reset Empty */}
-      {showConfirmResetEmpty && (
+      {isAdmin && showConfirmResetEmpty && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs">
           <div className="w-full max-w-md bg-white rounded-2xl p-6 text-center space-y-4 shadow-2xl">
             <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
@@ -2422,6 +2486,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!isAdmin) return;
                   onResetEmptyData();
                   setShowConfirmResetEmpty(false);
                 }}
@@ -2435,7 +2500,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       )}
 
       {/* Modal Confirm Reset Sample */}
-      {showConfirmResetSample && (
+      {isAdmin && showConfirmResetSample && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs">
           <div className="w-full max-w-md bg-white rounded-2xl p-6 text-center space-y-4 shadow-2xl">
             <div className="w-12 h-12 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mx-auto">
@@ -2456,6 +2521,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!isAdmin) return;
                   onResetSampleData();
                   setShowConfirmResetSample(false);
                 }}
