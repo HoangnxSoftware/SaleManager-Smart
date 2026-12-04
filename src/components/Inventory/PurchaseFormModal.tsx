@@ -20,7 +20,8 @@ import {
   AlertTriangle,
   Phone,
   MapPin,
-  FileText
+  FileText,
+  RefreshCw
 } from 'lucide-react';
 import { SupplierModal } from './SupplierModal';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -127,8 +128,14 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
 
   // Items
   const [items, setItems] = useState<PurchaseItem[]>([]);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [productSearch, setProductSearch] = useState('');
   const [isProductDropdownOpen, setIsProductDropdownOpen] = useState(false);
+
+  // Swap product modal state
+  const [changingItemIndex, setChangingItemIndex] = useState<number | null>(null);
+  const [swapProductSearch, setSwapProductSearch] = useState('');
+  const [swapSyncVat, setSwapSyncVat] = useState(true);
 
   // Quick add product inline modal state
   const [isQuickAddProductOpen, setIsQuickAddProductOpen] = useState(false);
@@ -193,7 +200,14 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
       };
       setSelectedSupplier(sup);
       setSupplierSearch(`${sup.name} (${sup.code})`);
-      setItems([...initialBill.items]);
+      setItems(
+        (initialBill.items || []).map((it, idx) => ({
+          ...it,
+          id: it.id || `pi-init-${idx}-${Date.now()}`,
+        }))
+      );
+      setSelectedItemIds([]);
+      setChangingItemIndex(null);
       setPaidAmount(initialBill.paidAmount);
     } else {
       const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -204,6 +218,8 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
       setSelectedSupplier(null);
       setSupplierSearch('');
       setItems([]);
+      setSelectedItemIds([]);
+      setChangingItemIndex(null);
       setPaidAmount(0);
     }
   }, [isOpen, initialBill, suppliers, allPurchases]);
@@ -243,6 +259,23 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
         (p.category && p.category.toLowerCase().includes(q))
     ).slice(0, 20);
   }, [products, productSearch]);
+
+  const swapFilteredProducts = useMemo(() => {
+    if (!swapProductSearch.trim()) return products.slice(0, 50);
+    const q = swapProductSearch.toLowerCase();
+    return products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        (p.reconciliationCode && p.reconciliationCode.toLowerCase().includes(q)) ||
+        (p.category && p.category.toLowerCase().includes(q))
+    ).slice(0, 50);
+  }, [products, swapProductSearch]);
+
+  const validSelectedItemIds = useMemo(() => {
+    const idSet = new Set(items.map((it) => it.id));
+    return selectedItemIds.filter((id) => idSet.has(id));
+  }, [items, selectedItemIds]);
 
   // Totals
   const totals = useMemo(() => {
@@ -316,6 +349,21 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
     setItems(updated);
   };
 
+  const handleToggleSelectItem = (itemId: string) => {
+    setSelectedItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  };
+
+  const handleToggleSelectAllItems = () => {
+    if (items.length === 0) return;
+    if (validSelectedItemIds.length === items.length) {
+      setSelectedItemIds([]);
+    } else {
+      setSelectedItemIds(items.map((it) => it.id));
+    }
+  };
+
   const handleRemoveItem = async (index: number) => {
     const item = items[index];
     const itemName = item ? `"${item.productName}"` : 'mặt hàng này';
@@ -326,8 +374,52 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
       type: 'danger',
     });
     if (ok) {
-      setItems(items.filter((_, i) => i !== index));
+      setItems((prev) => prev.filter((_, i) => i !== index));
+      if (item?.id) {
+        setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
+      }
     }
+  };
+
+  const handleBatchRemoveSelectedItems = async () => {
+    if (validSelectedItemIds.length === 0) return;
+    const count = validSelectedItemIds.length;
+    const ok = await confirm({
+      title: 'Xác nhận xóa nhiều mặt hàng',
+      message: `Bạn có chắc chắn muốn xóa ${count} mặt hàng đã chọn khỏi phiếu nhập kho này không?`,
+      confirmText: `Xóa ${count} mặt hàng`,
+      type: 'danger',
+    });
+    if (ok) {
+      const selectedSet = new Set(validSelectedItemIds);
+      setItems((prev) => prev.filter((it) => !selectedSet.has(it.id)));
+      setSelectedItemIds([]);
+    }
+  };
+
+  const handleSwapItemProduct = (index: number, newProduct: Product) => {
+    setItems((prev) => {
+      const updated = [...prev];
+      const current = updated[index];
+      if (!current) return prev;
+
+      const nextVatRate = swapSyncVat ? (newProduct.vatRate ?? 0) : current.vatRate;
+      const nextVatAmount = (current.amount * nextVatRate) / 100;
+      const nextTotalAmount = current.amount + nextVatAmount;
+
+      updated[index] = {
+        ...current,
+        productCode: newProduct.code,
+        productName: newProduct.name,
+        purchaseUnit: newProduct.purchaseUnit || current.purchaseUnit || 'Cái',
+        vatRate: nextVatRate,
+        vatAmount: nextVatAmount,
+        totalAmount: nextTotalAmount,
+      };
+      return updated;
+    });
+    setChangingItemIndex(null);
+    setSwapProductSearch('');
   };
 
   // Quick add product
@@ -718,83 +810,156 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
                 Chưa có mặt hàng nào. Thêm mặt hàng từ ô tìm kiếm hoặc bấm nút "+ Thêm nhanh sản phẩm mới".
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead className="bg-slate-50 text-slate-700 uppercase font-semibold">
-                    <tr>
-                      <th className="p-2 text-left w-8">#</th>
-                      <th className="p-2 text-left min-w-36">Mã & Tên Hàng hóa</th>
-                      <th className="p-2 text-left w-20">ĐVT_Mua</th>
-                      <th className="p-2 text-left w-24">Số lượng</th>
-                      <th className="p-2 text-left w-36">Thành tiền</th>
-                      <th className="p-2 text-left min-w-36 bg-amber-50/50">
-                        Đơn giá nhập (Tự tính)
-                      </th>
-                      <th className="p-2 text-left w-16">Thuế %</th>
-                      <th className="p-2 text-left w-28">Tiền thuế GTGT</th>
-                      <th className="p-2 text-left w-32">Thành tiền sau thuế</th>
-                      <th className="p-2 text-left w-10">Xóa</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {items.map((item, idx) => (
-                      <tr key={item.id} className="hover:bg-slate-50/70">
-                        <td className="p-2 text-center text-slate-400">{idx + 1}</td>
-                        <td className="p-2">
-                          <div className="font-semibold text-slate-800">{item.productName}</div>
-                          <div className="font-mono text-[10px] text-teal-700">{item.productCode}</div>
-                        </td>
-                        <td className="p-2 text-center text-slate-600">{item.purchaseUnit}</td>
-                        <td className="p-2">
-                          <VnNumberInput
-                            value={item.quantity}
-                            onChange={(val) => handleUpdateItem(idx, 'quantity', val)}
-                            decimals={4}
-                            min={0.000001}
-                            className="w-24 px-2 py-1 text-right font-bold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
-                          />
-                        </td>
-                        <td className="p-2">
-                          <VnNumberInput
-                            value={item.amount}
-                            onChange={(val) => handleUpdateItem(idx, 'amount', val)}
-                            decimals={2}
-                            min={0}
-                            className="w-36 px-2 py-1 text-right font-semibold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
-                          />
-                        </td>
-                        <td className="p-2 text-right bg-amber-50/50 font-mono font-bold text-amber-900">
-                          {/* Đơn giá nhập được tính tự động = Thành tiền / Số lượng định dạng theo chuẩn Việt Nam */}
-                          {formatPrecise(item.unitPrice, purchaseDecimals)}
-                        </td>
-                        <td className="p-2 text-center">
+              <div className="space-y-2.5">
+                {/* Selection & Batch Delete Toolbar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={items.length > 0 && validSelectedItemIds.length === items.length}
+                        onChange={handleToggleSelectAllItems}
+                        className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                      />
+                      <span>Chọn tất cả mặt hàng ({validSelectedItemIds.length}/{items.length})</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={validSelectedItemIds.length === 0}
+                      onClick={handleBatchRemoveSelectedItems}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
+                        validSelectedItemIds.length > 0
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 shadow-2xs cursor-pointer'
+                          : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                      }`}
+                      title="Tích chọn nhiều mặt hàng bên dưới rồi bấm để xóa hàng loạt"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Xóa mặt hàng đã chọn ({validSelectedItemIds.length})</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead className="bg-slate-50 text-slate-700 uppercase font-semibold border-b border-slate-200">
+                      <tr>
+                        <th className="p-2 text-center w-9">
                           <input
-                            type="number"
-                            min="0"
-                            value={item.vatRate}
-                            onChange={(e) => handleUpdateItem(idx, 'vatRate', parseFloat(e.target.value) || 0)}
-                            className="w-12 px-1 py-1 text-center border border-slate-300 rounded"
+                            type="checkbox"
+                            checked={items.length > 0 && validSelectedItemIds.length === items.length}
+                            onChange={handleToggleSelectAllItems}
+                            title="Chọn / Bỏ chọn tất cả mặt hàng"
+                            className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
                           />
-                        </td>
-                        <td className="p-2 text-right text-slate-700">
-                          {formatCurrency(item.vatAmount)}
-                        </td>
-                        <td className="p-2 text-right font-bold text-slate-900">
-                          {formatCurrency(item.totalAmount)}
-                        </td>
-                        <td className="p-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveItem(idx)}
-                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
+                        </th>
+                        <th className="p-2 text-left w-8">#</th>
+                        <th className="p-2 text-left min-w-44">Mã & Tên Hàng hóa</th>
+                        <th className="p-2 text-left w-20">ĐVT_Mua</th>
+                        <th className="p-2 text-left w-24">Số lượng</th>
+                        <th className="p-2 text-left w-36">Thành tiền</th>
+                        <th className="p-2 text-left min-w-36 bg-amber-50/50">
+                          Đơn giá nhập (Tự tính)
+                        </th>
+                        <th className="p-2 text-left w-16">Thuế %</th>
+                        <th className="p-2 text-left w-28">Tiền thuế GTGT</th>
+                        <th className="p-2 text-left w-32">Thành tiền sau thuế</th>
+                        <th className="p-2 text-center w-10">Xóa</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {items.map((item, idx) => {
+                        const isSelected = validSelectedItemIds.includes(item.id);
+                        return (
+                        <tr
+                          key={item.id}
+                          className={`transition-colors ${
+                            isSelected ? 'bg-rose-50/60 hover:bg-rose-50/90' : 'hover:bg-slate-50/70'
+                          }`}
+                        >
+                          <td className="p-2 text-center align-top pt-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleToggleSelectItem(item.id)}
+                              aria-label={`Chọn mặt hàng ${item.productName}`}
+                              className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                            />
+                          </td>
+                          <td className="p-2 text-center text-slate-400 align-top pt-2.5 font-semibold">{idx + 1}</td>
+                          <td className="p-2 align-top">
+                            <div className="font-semibold text-slate-800 leading-snug">{item.productName}</div>
+                            <div className="font-mono text-[10px] text-teal-700 mt-0.5">{item.productCode}</div>
+                            <div className="mt-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSwapProductSearch('');
+                                  setChangingItemIndex(idx);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-colors cursor-pointer active:scale-95 shadow-2xs"
+                                title="Đổi mặt hàng này sang mặt hàng khác trong danh mục"
+                              >
+                                <RefreshCw className="w-3 h-3 text-teal-600" />
+                                <span>Đổi hàng</span>
+                              </button>
+                            </div>
+                          </td>
+                          <td className="p-2 text-center text-slate-600 align-top pt-2.5">{item.purchaseUnit}</td>
+                          <td className="p-2 align-top">
+                            <VnNumberInput
+                              value={item.quantity}
+                              onChange={(val) => handleUpdateItem(idx, 'quantity', val)}
+                              decimals={4}
+                              min={0.000001}
+                              className="w-24 px-2 py-1 text-right font-bold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
+                            />
+                          </td>
+                          <td className="p-2 align-top">
+                            <VnNumberInput
+                              value={item.amount}
+                              onChange={(val) => handleUpdateItem(idx, 'amount', val)}
+                              decimals={2}
+                              min={0}
+                              className="w-36 px-2 py-1 text-right font-semibold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
+                            />
+                          </td>
+                          <td className="p-2 text-right bg-amber-50/50 font-mono font-bold text-amber-900 align-top pt-2.5">
+                            {/* Đơn giá nhập được tính tự động = Thành tiền / Số lượng định dạng theo chuẩn Việt Nam */}
+                            {formatPrecise(item.unitPrice, purchaseDecimals)}
+                          </td>
+                          <td className="p-2 text-center align-top">
+                            <input
+                              type="number"
+                              min="0"
+                              value={item.vatRate}
+                              onChange={(e) => handleUpdateItem(idx, 'vatRate', parseFloat(e.target.value) || 0)}
+                              className="w-12 px-1 py-1 text-center border border-slate-300 rounded"
+                            />
+                          </td>
+                          <td className="p-2 text-right text-slate-700 align-top pt-2.5">
+                            {formatCurrency(item.vatAmount)}
+                          </td>
+                          <td className="p-2 text-right font-bold text-slate-900 align-top pt-2.5">
+                            {formatCurrency(item.totalAmount)}
+                          </td>
+                          <td className="p-2 text-center align-top pt-2">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(idx)}
+                              className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                              title="Xóa mặt hàng này"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
@@ -988,6 +1153,129 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
           existingCount={suppliers.length}
           existingSuppliers={suppliers}
         />
+      )}
+
+      {/* Modal Đổi Mặt Hàng Trong Phiếu Nhập */}
+      {changingItemIndex !== null && items[changingItemIndex] && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-900/75 backdrop-blur-xs">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="bg-gradient-to-r from-teal-700 to-emerald-700 px-5 py-3.5 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <RefreshCw className="w-5 h-5 text-teal-100" />
+                <div>
+                  <h3 className="font-bold text-sm sm:text-base">
+                    Đổi mặt hàng dòng #{changingItemIndex + 1}
+                  </h3>
+                  <p className="text-[11px] text-teal-100 truncate max-w-md">
+                    Đang chọn: <span className="font-mono font-bold">{items[changingItemIndex].productCode}</span> — {items[changingItemIndex].productName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setChangingItemIndex(null);
+                  setSwapProductSearch('');
+                }}
+                className="p-1.5 text-teal-100 hover:text-white rounded-lg hover:bg-white/15 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 bg-slate-50 border-b border-slate-200 space-y-3 shrink-0">
+              <div className="relative">
+                <input
+                  type="text"
+                  autoFocus
+                  value={swapProductSearch}
+                  onChange={(e) => setSwapProductSearch(e.target.value)}
+                  placeholder="Tìm kiếm mặt hàng thay thế theo Mã hàng, Mã đối chiếu, Tên hàng..."
+                  className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-teal-500 focus:outline-hidden"
+                />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                {swapProductSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setSwapProductSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 font-medium cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={swapSyncVat}
+                  onChange={(e) => setSwapSyncVat(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                />
+                <span>Áp dụng thuế suất GTGT (%) của mặt hàng mới (giữ nguyên Số lượng & Thành tiền đang nhập)</span>
+              </label>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-2">
+              {swapFilteredProducts.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400">
+                  Không tìm thấy mặt hàng nào phù hợp với &quot;{swapProductSearch}&quot;
+                </div>
+              ) : (
+                swapFilteredProducts.map((p) => {
+                  const isCurrent = p.code === items[changingItemIndex]?.productCode;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleSwapItemProduct(changingItemIndex, p)}
+                      className={`w-full text-left p-3 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isCurrent
+                          ? 'bg-teal-50 border border-teal-200'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-xs sm:text-sm text-slate-900 truncate flex items-center gap-2">
+                          <span>{p.name}</span>
+                          {isCurrent && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-600 text-white font-bold shrink-0">
+                              Hiện tại
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap mt-0.5">
+                          <span className="font-mono font-bold text-teal-700">{p.code}</span>
+                          {p.reconciliationCode && (
+                            <span className="font-mono text-slate-600">ĐC: {p.reconciliationCode}</span>
+                          )}
+                          <span>· ĐVT mua: <strong className="text-slate-700">{p.purchaseUnit || 'Cái'}</strong></span>
+                          <span>· Thuế GTGT: <strong className="text-slate-700">{p.vatRate ?? 0}%</strong></span>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shrink-0">
+                        Chọn đổi
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setChangingItemIndex(null);
+                  setSwapProductSearch('');
+                }}
+                className="px-4 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
