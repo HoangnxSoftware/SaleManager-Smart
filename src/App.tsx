@@ -1888,7 +1888,7 @@ export default function App() {
   // 1. REQUIREMENT: "khi mở phần mềm hiện cửa sổ đăng nhập đầu tiên"
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-3 sm:p-4">
+      <div className="min-h-screen bg-[#EEF2F9] flex items-center justify-center p-2.5 sm:p-5">
         <LoginModal
           currentUser={null}
           users={data.users}
