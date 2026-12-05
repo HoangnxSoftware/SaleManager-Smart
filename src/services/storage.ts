@@ -43,6 +43,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   salesInvoicePrint: DEFAULT_SALES_INVOICE_PRINT_SETTINGS,
   uiTheme: 'classic',
   exportOrderDetailsOnBatchComplete: false,
+  enableSalePriceVarianceAlert: false,
+  salePriceVarianceThresholdPercent: 20,
+  salePriceVarianceCompareModes: {
+    average: true,
+    defaultPrice: true,
+    profitMargin: true,
+  },
 };
 
 export const DEFAULT_OFFICIAL_ADMIN_PASSWORD = 'Joeblack0107@';

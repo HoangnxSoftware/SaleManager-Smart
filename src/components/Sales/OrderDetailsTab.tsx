@@ -1,7 +1,8 @@
-import React, { useState, useMemo } from 'react';
-import { Order, OrderItem, AppUser, UiTheme } from '../../types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Order, OrderItem, AppUser, UiTheme, Product, PurchaseBill, AppSettings } from '../../types';
 import { formatCurrency, formatNumber, formatDate, formatPaymentMethod } from '../../utils/formatters';
 import { exportOrderDetailsToExcel } from '../../services/excelService';
+import { evaluateOrdersPriceVariance, OrderPriceVarianceSummary } from '../../services/priceVarianceService';
 import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import {
   Search,
@@ -58,6 +59,9 @@ const ORDER_DETAIL_STORAGE_KEY = 'sm_cols_order_details_v1';
 
 interface OrderDetailsTabProps {
   orders: Order[];
+  products?: Product[];
+  purchases?: PurchaseBill[];
+  settings?: AppSettings;
   currentUser?: AppUser;
   initialStartDate?: string;
   initialEndDate?: string;
@@ -78,6 +82,9 @@ interface FlattenedRow {
 
 export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
   orders,
+  products = [],
+  purchases = [],
+  settings,
   currentUser,
   initialStartDate = '',
   initialEndDate = '',
@@ -95,6 +102,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
   const [sortField, setSortField] = useState<'orderDate' | 'orderCode'>('orderDate');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [filterDuplicateCode, setFilterDuplicateCode] = useState(false);
+  const [filterPriceVariance, setFilterPriceVariance] = useState(false);
 
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(() => {
     try {
@@ -159,6 +167,27 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
       return code && duplicateOrderCodes.has(code);
     }).length;
   }, [orders, duplicateOrderCodes]);
+
+  const orderPriceVarianceMap = useMemo(() => {
+    if (!settings?.enableSalePriceVarianceAlert) {
+      return new Map<string, OrderPriceVarianceSummary>();
+    }
+    return evaluateOrdersPriceVariance(orders, products, purchases, settings);
+  }, [orders, products, purchases, settings]);
+
+  const priceVarianceFlaggedItemCount = useMemo(() => {
+    let total = 0;
+    orderPriceVarianceMap.forEach((summary) => {
+      total += summary.flaggedItemCount;
+    });
+    return total;
+  }, [orderPriceVarianceMap]);
+
+  useEffect(() => {
+    if (!settings?.enableSalePriceVarianceAlert || orderPriceVarianceMap.size === 0) {
+      setFilterPriceVariance(false);
+    }
+  }, [settings?.enableSalePriceVarianceAlert, orderPriceVarianceMap.size]);
 
   const handleSort = (field: 'orderDate' | 'orderCode') => {
     if (sortField === field) {
@@ -281,11 +310,19 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
       ? rows.filter((r) => duplicateOrderCodes.has(String(r.order.orderCode || '').trim().toUpperCase()))
       : rows;
 
+    const afterPriceVarFilter =
+      filterPriceVariance && settings?.enableSalePriceVarianceAlert
+        ? afterDupFilter.filter((r) => {
+            const itemKey = r.item.id || `idx_${r.itemIndex}`;
+            return Boolean(orderPriceVarianceMap.get(r.order.id)?.itemResults.get(itemKey)?.hasWarning);
+          })
+        : afterDupFilter;
+
     // Apply search query
-    if (!searchTerm.trim()) return afterDupFilter;
+    if (!searchTerm.trim()) return afterPriceVarFilter;
     const q = searchTerm.toLowerCase();
 
-    return afterDupFilter.filter((r) => {
+    return afterPriceVarFilter.filter((r) => {
       const o = r.order;
       const it = r.item;
       const paymentLabel = formatPaymentMethod(o.paymentMethod).toLowerCase();
@@ -301,7 +338,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         it.productName.toLowerCase().includes(q)
       );
     });
-  }, [orders, startDate, endDate, searchTerm, sortField, sortDirection, filterDuplicateCode, duplicateOrderCodes]);
+  }, [orders, startDate, endDate, searchTerm, sortField, sortDirection, filterDuplicateCode, duplicateOrderCodes, filterPriceVariance, settings?.enableSalePriceVarianceAlert, orderPriceVarianceMap]);
 
   // Unique filtered orders in current date range (preserving current sort order)
   const filteredOrdersList = useMemo(() => {
@@ -823,6 +860,25 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         </div>
       )}
 
+      {/* Price Variance Alert Banner */}
+      {settings?.enableSalePriceVarianceAlert && orderPriceVarianceMap.size > 0 && (
+        <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>Cảnh báo biến động giá bán lớn (&gt; ±{settings.salePriceVarianceThresholdPercent ?? 20}%):</strong> Phát hiện <strong>{priceVarianceFlaggedItemCount}</strong> dòng mặt hàng thuộc <strong>{orderPriceVarianceMap.size}</strong> đơn hàng có đơn giá lệch đáng kể. Vui lòng kiểm tra lại cột Đơn giá bán sau thuế.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterPriceVariance((prev) => !prev)}
+            className="shrink-0 px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            {filterPriceVariance ? 'Xem toàn bộ chi tiết' : 'Lọc chỉ xem dòng cảnh báo giá'}
+          </button>
+        </div>
+      )}
+
       {/* Main Table */}
       <div
         className={
@@ -949,6 +1005,10 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                   const isUndeliverable = order.deliveryStatus === 'undeliverable';
                   const normalizedCode = String(order.orderCode || '').trim().toUpperCase();
                   const isDupOrderCode = Boolean(normalizedCode && duplicateOrderCodes.has(normalizedCode));
+                  const itemVariance = settings?.enableSalePriceVarianceAlert
+                    ? orderPriceVarianceMap.get(order.id)?.itemResults.get(item.id || `idx_${itemIndex}`)
+                    : undefined;
+                  const hasItemPriceWarning = Boolean(itemVariance?.hasWarning);
 
                   return (
                     <tr
@@ -960,6 +1020,8 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                           ? 'bg-slate-50/80 opacity-75 border-l-4 border-l-rose-400 hover:bg-slate-100/80'
                           : isDupOrderCode
                           ? 'bg-rose-50/50 hover:bg-rose-100/50 border-l-4 border-l-rose-600'
+                          : hasItemPriceWarning
+                          ? 'bg-amber-50/75 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
                           : isFirstRow
                           ? 'bg-white hover:bg-blue-50/40'
                           : 'bg-slate-50/20 hover:bg-blue-50/40'
@@ -1110,7 +1172,16 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       {/* 8. Tên HH */}
                       {isColVisible('productName') && (
                         <td className="p-3 font-medium text-slate-900">
-                          {item.productName}
+                          <div>{item.productName}</div>
+                          {hasItemPriceWarning && itemVariance && (
+                            <span
+                              className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[10px]"
+                              title={itemVariance.summaryText}
+                            >
+                              <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                              Cảnh báo giá (±{itemVariance.maxAbsDiffPercent.toFixed(1)}%)
+                            </span>
+                          )}
                         </td>
                       )}
 
@@ -1238,7 +1309,13 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
 
                       {/* Đơn giá bán sau thuế */}
                       {isColVisible('postTaxPrice') && (
-                        <td className="p-3 text-right font-mono bg-amber-50/40 border-x border-amber-200 whitespace-nowrap">
+                        <td
+                          className={`p-3 text-right font-mono border-x whitespace-nowrap ${
+                            hasItemPriceWarning
+                              ? 'bg-amber-100/70 border-amber-300'
+                              : 'bg-amber-50/40 border-amber-200'
+                          }`}
+                        >
                           {isEditing ? (
                             <div className="flex items-center justify-end gap-1">
                               <input
@@ -1271,25 +1348,73 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                               </button>
                             </div>
                           ) : order.deliveryStatus === 'completed' && !isAdmin ? (
-                            <div
-                              className="flex items-center justify-end gap-1.5 p-1 text-slate-500 cursor-not-allowed"
-                              title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
-                            >
-                              <span className="font-bold text-slate-700">
-                                {formatNumber(currentPostTaxPrice, 2)} ₫
-                              </span>
-                              <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                            <div className="flex flex-col items-end">
+                              <div
+                                className="flex items-center justify-end gap-1.5 p-1 text-slate-500 cursor-not-allowed"
+                                title="Đơn hàng đã hoàn thành — Chỉ tài khoản Admin mới chỉnh sửa được"
+                              >
+                                <span className={`font-bold ${hasItemPriceWarning ? 'text-amber-900' : 'text-slate-700'}`}>
+                                  {formatNumber(currentPostTaxPrice, 2)} ₫
+                                </span>
+                                <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                              </div>
+                              {hasItemPriceWarning && itemVariance && (
+                                <div
+                                  className="mt-1 inline-flex flex-col items-end gap-0.5 text-right whitespace-normal max-w-[230px]"
+                                  title={itemVariance.summaryText}
+                                >
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 border border-amber-400 font-bold text-[10px]">
+                                    <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+                                    Lệch tối đa ±{itemVariance.maxAbsDiffPercent.toFixed(1)}%
+                                  </span>
+                                  <span className="text-[10px] font-sans text-amber-900 leading-tight">
+                                    {itemVariance.deviations
+                                      .slice(0, 2)
+                                      .map(
+                                        (d) =>
+                                          `${d.label}: ${formatNumber(d.referencePrice)}đ (${d.diffPercent > 0 ? '+' : ''}${d.diffPercent.toFixed(1)}%)`
+                                      )
+                                      .join(' · ')}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           ) : (
-                            <div
-                              onClick={() => handleStartEditPostTax(order, item)}
-                              className="group flex items-center justify-end gap-1.5 cursor-pointer hover:bg-amber-100/60 p-1 rounded-md transition-colors"
-                              title="Bấm để sửa đơn giá bán sau thuế (đơn giá trước thuế sẽ tự động tính lại với 2 số thập phân)"
-                            >
-                              <span className="font-bold text-amber-950">
-                                {formatNumber(currentPostTaxPrice, 2)} ₫
-                              </span>
-                              <Edit className="w-3.5 h-3.5 text-amber-600 opacity-40 group-hover:opacity-100 transition-opacity" />
+                            <div className="flex flex-col items-end">
+                              <div
+                                onClick={() => handleStartEditPostTax(order, item)}
+                                className="group flex items-center justify-end gap-1.5 cursor-pointer hover:bg-amber-200/60 p-1 rounded-md transition-colors"
+                                title={
+                                  hasItemPriceWarning && itemVariance
+                                    ? `${itemVariance.summaryText}\nBấm để sửa đơn giá bán sau thuế`
+                                    : 'Bấm để sửa đơn giá bán sau thuế (đơn giá trước thuế sẽ tự động tính lại với 2 số thập phân)'
+                                }
+                              >
+                                <span className={`font-bold ${hasItemPriceWarning ? 'text-amber-950 underline decoration-amber-500 decoration-wavy' : 'text-amber-950'}`}>
+                                  {formatNumber(currentPostTaxPrice, 2)} ₫
+                                </span>
+                                <Edit className="w-3.5 h-3.5 text-amber-600 opacity-50 group-hover:opacity-100 transition-opacity" />
+                              </div>
+                              {hasItemPriceWarning && itemVariance && (
+                                <div
+                                  className="mt-1 inline-flex flex-col items-end gap-0.5 text-right whitespace-normal max-w-[230px]"
+                                  title={itemVariance.summaryText}
+                                >
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 border border-amber-400 font-bold text-[10px]">
+                                    <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+                                    Lệch tối đa ±{itemVariance.maxAbsDiffPercent.toFixed(1)}%
+                                  </span>
+                                  <span className="text-[10px] font-sans text-amber-900 leading-tight">
+                                    {itemVariance.deviations
+                                      .slice(0, 2)
+                                      .map(
+                                        (d) =>
+                                          `${d.label}: ${formatNumber(d.referencePrice)}đ (${d.diffPercent > 0 ? '+' : ''}${d.diffPercent.toFixed(1)}%)`
+                                      )
+                                      .join(' · ')}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           )}
                         </td>

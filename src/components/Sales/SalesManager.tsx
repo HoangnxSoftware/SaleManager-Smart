@@ -35,6 +35,7 @@ import { BatchRegenerateOrderCodeModal } from './BatchRegenerateOrderCodeModal';
 import { BatchUpdateOrderCustomerModal } from './BatchUpdateOrderCustomerModal';
 import { OrderPrintModal } from '../Print/OrderPrintModal';
 import { OrderDetailsTab } from './OrderDetailsTab';
+import { evaluateOrdersPriceVariance } from '../../services/priceVarianceService';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
 import { ErrorBoundary } from '../Common/ErrorBoundary';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -273,6 +274,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerFilterDuplicateTax, setCustomerFilterDuplicateTax] = useState(false);
   const [filterDuplicateOrderCode, setFilterDuplicateOrderCode] = useState(false);
+  const [filterPriceVarianceOrder, setFilterPriceVarianceOrder] = useState(false);
   const [customerSortField, setCustomerSortField] = useState<'default' | 'code' | 'taxCode' | 'type'>('default');
   const [customerSortDirection, setCustomerSortDirection] = useState<'asc' | 'desc'>('asc');
 
@@ -301,6 +303,19 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       return code && duplicateOrderCodes.has(code);
     }).length;
   }, [uniqueOrders, duplicateOrderCodes]);
+
+  const orderPriceVarianceMap = useMemo(() => {
+    if (!settings.enableSalePriceVarianceAlert) {
+      return new Map();
+    }
+    return evaluateOrdersPriceVariance(uniqueOrders, products, purchases, settings);
+  }, [uniqueOrders, products, purchases, settings]);
+
+  useEffect(() => {
+    if (!settings.enableSalePriceVarianceAlert || orderPriceVarianceMap.size === 0) {
+      setFilterPriceVarianceOrder(false);
+    }
+  }, [settings.enableSalePriceVarianceAlert, orderPriceVarianceMap.size]);
 
   const filteredOrders = useMemo(() => {
     const q = searchTerm.toLowerCase();
@@ -346,7 +361,12 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
         !filterDuplicateOrderCode ||
         duplicateOrderCodes.has(String(o.orderCode || '').trim().toUpperCase());
 
-      return matchSearch && matchStatus && matchDate && matchSalesperson && matchDuplicateOrder;
+      const matchPriceVariance =
+        !filterPriceVarianceOrder ||
+        !settings.enableSalePriceVarianceAlert ||
+        orderPriceVarianceMap.has(o.id);
+
+      return matchSearch && matchStatus && matchDate && matchSalesperson && matchDuplicateOrder && matchPriceVariance;
     }).sort((a, b) => {
       const dir = orderSortDirection === 'asc' ? 1 : -1;
       const codeA = String(a.orderCode || '');
@@ -364,7 +384,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       if (codeCmp !== 0) return codeCmp * dir;
       return String(a.createdAt || '').localeCompare(String(b.createdAt || '')) * dir;
     });
-  }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, filterDuplicateOrderCode, duplicateOrderCodes, customers, products, users, orderSortField, orderSortDirection]);
+  }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, filterDuplicateOrderCode, duplicateOrderCodes, filterPriceVarianceOrder, settings.enableSalePriceVarianceAlert, orderPriceVarianceMap, customers, products, users, orderSortField, orderSortDirection]);
 
   // Duplicate tax codes check for customers (REQUIREMENT: nếu trong danh mục có trùng mã số thuế thì bôi đỏ)
   const duplicateTaxCodes = useMemo(() => {
@@ -2417,6 +2437,25 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             </div>
           )}
 
+          {/* PRICE VARIANCE ALERT BANNER */}
+          {settings.enableSalePriceVarianceAlert && orderPriceVarianceMap.size > 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-start sm:items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong>Cảnh báo biến động giá bán lớn (&gt; ±{settings.salePriceVarianceThresholdPercent ?? 20}%):</strong> Phát hiện <strong>{orderPriceVarianceMap.size}</strong> đơn hàng có mặt hàng lệch giá đáng kể. Vui lòng kiểm tra lại đơn giá bán.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilterPriceVarianceOrder((prev) => !prev)}
+                className="shrink-0 px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                {filterPriceVarianceOrder ? 'Xem toàn bộ đơn hàng' : 'Lọc chỉ xem đơn cảnh báo giá'}
+              </button>
+            </div>
+          )}
+
           {/* CARD 3: Orders Table */}
           <div
             className={
@@ -2578,6 +2617,10 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       const isUndeliverable = order.deliveryStatus === 'undeliverable';
                       const normalizedOrdCode = String(order.orderCode || '').trim().toUpperCase();
                       const isDuplicateOrderCode = Boolean(normalizedOrdCode && duplicateOrderCodes.has(normalizedOrdCode));
+                      const priceVarianceSummary = settings.enableSalePriceVarianceAlert
+                        ? orderPriceVarianceMap.get(order.id)
+                        : undefined;
+                      const hasPriceVariance = Boolean(priceVarianceSummary);
 
                       return (
                         <tr
@@ -2591,6 +2634,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               ? 'bg-rose-50/60 hover:bg-rose-100/60 border-l-4 border-l-rose-600'
                               : isOrderRedFlagged
                               ? 'bg-rose-50/50 hover:bg-rose-50/80 border-l-4 border-l-rose-500'
+                              : hasPriceVariance
+                              ? 'bg-amber-50/55 hover:bg-amber-100/50 border-l-4 border-l-amber-500'
                               : isSelected
                               ? isEnterprise
                                 ? 'bg-[#F8FAFC]'
@@ -2680,6 +2725,15 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   Báo đỏ
                                 </span>
                               )}
+                              {hasPriceVariance && priceVarianceSummary && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-amber-100 text-amber-900 border border-amber-300"
+                                  title={`Cảnh báo biến động giá bán lớn:\n${priceVarianceSummary.summaryLines.join('\n')}`}
+                                >
+                                  <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                  Cảnh báo giá ({priceVarianceSummary.flaggedItemCount} món, ±{priceVarianceSummary.maxAbsDiffPercent.toFixed(1)}%)
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className={`${isEnterprise ? 'py-3 px-3.5' : 'p-3'} text-slate-600 whitespace-nowrap tabular-nums`}>
@@ -2721,7 +2775,17 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                 {formatCurrency(order.totalAmount)}
                               </span>
                             ) : (
-                              formatCurrency(order.totalAmount)
+                              <div>
+                                <div>{formatCurrency(order.totalAmount)}</div>
+                                {hasPriceVariance && priceVarianceSummary && (
+                                  <div
+                                    className="text-[10px] font-semibold text-amber-700 mt-0.5"
+                                    title={priceVarianceSummary.summaryLines.join('\n')}
+                                  >
+                                    Lệch giá tới ±{priceVarianceSummary.maxAbsDiffPercent.toFixed(1)}%
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className={`${isEnterprise ? 'py-3 px-3.5 font-medium text-[#059669]' : 'p-3 font-semibold text-emerald-600'} text-right tabular-nums`}>
@@ -3019,6 +3083,9 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       ) : activeSubTab === 'order-details' ? (
         <OrderDetailsTab
           orders={uniqueOrders}
+          products={products}
+          purchases={purchases}
+          settings={settings}
           currentUser={currentUser}
           initialStartDate={startDate}
           initialEndDate={endDate}

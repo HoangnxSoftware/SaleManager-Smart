@@ -29,7 +29,13 @@ import {
   MapPin,
   Package,
   Filter,
+  AlertTriangle,
 } from 'lucide-react';
+import {
+  createPriceVarianceContext,
+  evaluateItemPriceVariance,
+  ItemPriceVarianceResult,
+} from '../../services/priceVarianceService';
 import {
   DEFAULT_ORDER_CODE_RULES,
   generateNextOrderCode,
@@ -182,6 +188,12 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   const inventoryStockMap = useMemo(() => {
     return calculateCurrentInventory(products, purchases, allOrders, orderDate, initialOrder?.id);
   }, [products, purchases, allOrders, orderDate, initialOrder?.id]);
+
+  // Price variance context when alert is enabled
+  const priceVarianceCtx = useMemo(() => {
+    if (!settings.enableSalePriceVarianceAlert) return null;
+    return createPriceVarianceContext(products, purchases, allOrders, settings, initialOrder?.id);
+  }, [products, purchases, allOrders, settings, initialOrder?.id]);
 
   // Discount & Payment
   const [discountType, setDiscountType] = useState<'amount' | 'percent'>('amount');
@@ -2223,6 +2235,28 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                   </button>
                 </div>
 
+                {/* Live Price Variance Alert Summary Banner inside Order Form */}
+                {priceVarianceCtx && (() => {
+                  const flaggedCount = items.reduce((cnt, it) => {
+                    const res = evaluateItemPriceVariance(priceVarianceCtx, it, orderDate, {
+                      excludeCurrentItemFromAverage: false,
+                      excludeOrderIdForMargin: initialOrder?.id,
+                    });
+                    return res.hasWarning ? cnt + 1 : cnt;
+                  }, 0);
+                  if (flaggedCount === 0) return null;
+                  const thr = priceVarianceCtx.config.thresholdPercent;
+                  return (
+                    <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex items-start gap-2 shadow-2xs">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Cảnh báo biến động giá bán (&gt; ±{thr}%):</strong> Phát hiện{' '}
+                        <strong className="text-amber-900">{flaggedCount}</strong> mặt hàng có đơn giá bán chênh lệch lớn so với giá bán bình quân, giá mặc định hoặc giá theo TSLN. Vui lòng kiểm tra lại đơn giá ở các dòng đánh dấu bên dưới!
+                      </span>
+                    </div>
+                  );
+                })()}
+
                 {/* Desktop View: Full detailed table with align-top */}
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-xs text-left border-collapse">
@@ -2255,11 +2289,22 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                     <tbody className="divide-y divide-slate-100">
                       {items.map((item, idx) => {
                         const isItemSelected = validSelectedItemIds.includes(item.id);
+                        const itemVariance: ItemPriceVarianceResult | null = priceVarianceCtx
+                          ? evaluateItemPriceVariance(priceVarianceCtx, item, orderDate, {
+                              excludeCurrentItemFromAverage: false,
+                              excludeOrderIdForMargin: initialOrder?.id,
+                            })
+                          : null;
+                        const hasPriceWarning = Boolean(itemVariance?.hasWarning);
                         return (
                         <tr
                           key={item.id}
                           className={`transition-colors ${
-                            isItemSelected ? 'bg-rose-50/60 hover:bg-rose-50/90' : 'hover:bg-slate-50/80'
+                            isItemSelected
+                              ? 'bg-rose-50/60 hover:bg-rose-50/90'
+                              : hasPriceWarning
+                              ? 'bg-amber-50/75 hover:bg-amber-100/70'
+                              : 'hover:bg-slate-50/80'
                           }`}
                         >
                           {/* 0. Checkbox chọn xóa hàng loạt */}
@@ -2430,6 +2475,20 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                 </div>
                               );
                             })()}
+                            {hasPriceWarning && itemVariance && (
+                              <div
+                                className="mt-1.5 p-1.5 rounded-md bg-amber-100/90 border border-amber-300 text-[10px] text-amber-950 flex items-start gap-1 leading-snug"
+                                title="Cảnh báo biến động giá bán vượt biên độ % cho phép — vui lòng kiểm tra lại đơn giá"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                <div>
+                                  <div className="font-bold text-amber-900">
+                                    Biến động giá lớn (±{itemVariance.maxAbsDiffPercent.toFixed(1)}%):
+                                  </div>
+                                  <div className="text-amber-900/95">{itemVariance.summaryText}</div>
+                                </div>
+                              </div>
+                            )}
                           </td>
 
                           {/* 6. Đơn giá trước thuế (CHUYỂN RA SAU) - Top aligned */}
@@ -2518,12 +2577,21 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                       : null;
 
                     const isItemSelected = validSelectedItemIds.includes(item.id);
+                    const itemVariance: ItemPriceVarianceResult | null = priceVarianceCtx
+                      ? evaluateItemPriceVariance(priceVarianceCtx, item, orderDate, {
+                          excludeCurrentItemFromAverage: false,
+                          excludeOrderIdForMargin: initialOrder?.id,
+                        })
+                      : null;
+                    const hasPriceWarning = Boolean(itemVariance?.hasWarning);
                     return (
                       <div
                         key={item.id}
                         className={`rounded-xl border p-3 shadow-2xs space-y-2.5 transition-colors ${
                           isItemSelected
                             ? 'bg-rose-50/50 border-rose-300'
+                            : hasPriceWarning
+                            ? 'bg-amber-50/70 border-amber-400'
                             : 'bg-white border-slate-200'
                         }`}
                       >
@@ -2680,6 +2748,18 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                   (+) {formatNumber(sp.pricePlusVariance)}
                                 </button>
                               )}
+                            </div>
+                          )}
+
+                          {hasPriceWarning && itemVariance && (
+                            <div className="p-2 rounded-lg bg-amber-100/90 border border-amber-300 text-[11px] text-amber-950 flex items-start gap-1.5 leading-snug">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                              <div>
+                                <div className="font-bold text-amber-900">
+                                  Cảnh báo biến động giá (±{itemVariance.maxAbsDiffPercent.toFixed(1)}%):
+                                </div>
+                                <div className="text-[10px] text-amber-900/95">{itemVariance.summaryText}</div>
+                              </div>
                             </div>
                           )}
 

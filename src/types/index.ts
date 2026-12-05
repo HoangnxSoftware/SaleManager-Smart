@@ -264,6 +264,12 @@ export interface SalesInvoicePrintSettings {
 
 export type UiTheme = 'classic' | 'modern_saas' | 'enterprise_minimal';
 
+export interface SalePriceVarianceCompareModes {
+  average?: boolean; // So với giá bán bình quân
+  defaultPrice?: boolean; // So với giá bán mặc định
+  profitMargin?: boolean; // So với giá bán theo tỷ suất lợi nhuận
+}
+
 export interface AppSettings {
   companyName: string;
   taxCode: string;
@@ -289,6 +295,9 @@ export interface AppSettings {
   salesInvoicePrint?: SalesInvoicePrintSettings; // Thiết lập in phiếu bán hàng & mã QR
   uiTheme?: UiTheme; // Giao diện hiển thị: classic (Mặc định) hoặc modern_saas (SaaS Hiện đại)
   exportOrderDetailsOnBatchComplete?: boolean; // Tự động tải file Chi tiết đơn hàng khi nhấn Hoàn thành hàng loạt
+  enableSalePriceVarianceAlert?: boolean; // Bật/tắt cảnh báo biến động giá bán quá lớn
+  salePriceVarianceThresholdPercent?: number; // Biên độ % chênh lệch tối đa cho phép (mặc định 20%)
+  salePriceVarianceCompareModes?: SalePriceVarianceCompareModes; // Các mốc đối chiếu giá bán
 }
 
 export interface DatabaseProfile {

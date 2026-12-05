@@ -39,7 +39,8 @@ import {
   Palette,
   LayoutDashboard,
   FileSpreadsheet,
-  Download
+  Download,
+  TrendingUp
 } from 'lucide-react';
 
 interface SettingsManagerProps {
@@ -433,6 +434,15 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     const updated: AppSettings = {
       ...form,
       exportOrderDetailsOnBatchComplete: nextVal,
+    };
+    setForm(updated);
+    onUpdateSettings(updated);
+  };
+
+  const updatePriceVarianceSettings = (patch: Partial<AppSettings>) => {
+    const updated: AppSettings = {
+      ...form,
+      ...patch,
     };
     setForm(updated);
     onUpdateSettings(updated);
@@ -1469,6 +1479,241 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Section 2.7: Quản lý Biến động Giá bán */}
+      {(() => {
+        const isAlertEnabled = Boolean(form.enableSalePriceVarianceAlert);
+        const thresholdPercent = form.salePriceVarianceThresholdPercent ?? 20;
+        const compareModes = {
+          average: form.salePriceVarianceCompareModes?.average ?? true,
+          defaultPrice: form.salePriceVarianceCompareModes?.defaultPrice ?? true,
+          profitMargin: form.salePriceVarianceCompareModes?.profitMargin ?? true,
+        };
+
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-50 text-amber-700 border border-amber-200">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 text-base">
+                    Quản lý Biến động Giá bán (Cảnh báo lệch giá)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Cảnh báo khi đơn giá bán của mặt hàng vượt quá biên độ % cho phép so với giá bán bình quân, giá bán mặc định hoặc giá bán theo tỷ suất lợi nhuận
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border self-start sm:self-auto ${
+                  isAlertEnabled
+                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>
+                  {isAlertEnabled ? 'ĐANG BẬT CẢNH BÁO GIÁ' : 'ĐANG TẮT CẢNH BÁO GIÁ'}
+                </span>
+              </span>
+            </div>
+
+            {/* ON/OFF Toggle Box */}
+            <div
+              className={`p-4 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                isAlertEnabled
+                  ? 'bg-amber-50/50 border-amber-200'
+                  : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 ${
+                      isAlertEnabled ? 'text-amber-600' : 'text-slate-500'
+                    }`}
+                  />
+                  <span className="text-sm font-bold text-slate-900">
+                    Cảnh báo biến động giá bán quá lớn (vượt quá biên độ % giá)
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Khi <strong>BẬT</strong>, hệ thống sẽ tự động kiểm tra và hiển thị cảnh báo tại dòng chi tiết mặt hàng bán trong <strong>Danh sách mặt hàng bán khi lập Đơn hàng</strong>, trên bảng <strong>Danh sách đơn hàng</strong> và bảng <strong>Chi tiết đơn hàng</strong> để kịp thời rà soát lại đơn giá bán.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isAlertEnabled}
+                  onClick={() =>
+                    updatePriceVarianceSettings({
+                      enableSalePriceVarianceAlert: !isAlertEnabled,
+                    })
+                  }
+                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-hidden ${
+                    isAlertEnabled ? 'bg-amber-500' : 'bg-slate-300'
+                  }`}
+                  title={
+                    isAlertEnabled
+                      ? 'Nhấn để TẮT cảnh báo biến động giá bán'
+                      : 'Nhấn để BẬT cảnh báo biến động giá bán'
+                  }
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition duration-200 ${
+                      isAlertEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePriceVarianceSettings({
+                      enableSalePriceVarianceAlert: !isAlertEnabled,
+                    })
+                  }
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                    isAlertEnabled
+                      ? 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                      : 'bg-amber-600 text-white border-amber-600 hover:bg-amber-700 shadow-xs'
+                  }`}
+                >
+                  {isAlertEnabled ? 'Tắt cảnh báo' : 'Bật cảnh báo'}
+                </button>
+              </div>
+            </div>
+
+            {/* Threshold & Comparison Modes Config */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Threshold % */}
+              <div className="lg:col-span-5 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <label className="block text-xs font-bold text-slate-800 uppercase">
+                  Biên độ % biến động giá tối đa cho phép (±%)
+                </label>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Nếu đơn giá bán chênh lệch cao hơn hoặc thấp hơn mốc giá chuẩn quá tỷ lệ này, hệ thống sẽ bật cảnh báo.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div className="inline-flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      max="1000"
+                      step="1"
+                      value={thresholdPercent}
+                      onChange={(e) => {
+                        const val = Math.max(0, parseFloat(e.target.value) || 0);
+                        updatePriceVarianceSettings({
+                          salePriceVarianceThresholdPercent: val,
+                        });
+                      }}
+                      className="w-24 px-3 py-1.5 border border-amber-300 rounded-lg text-center font-black text-amber-900 bg-white focus:ring-2 focus:ring-amber-500"
+                    />
+                    <span className="text-xs font-bold text-slate-700">%</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[10, 15, 20, 30, 50].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() =>
+                          updatePriceVarianceSettings({
+                            salePriceVarianceThresholdPercent: preset,
+                          })
+                        }
+                        className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                          thresholdPercent === preset
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+                        }`}
+                      >
+                        ±{preset}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Comparison References */}
+              <div className="lg:col-span-7 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800 uppercase">
+                  Các mốc giá dùng để so sánh phát hiện biến động
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Cảnh báo khi đơn giá bán sau thuế chênh lệch vượt quá <strong>±{thresholdPercent}%</strong> so với bất kỳ mốc nào được tích chọn dưới đây:
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-slate-200 cursor-pointer select-none hover:border-amber-300 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={compareModes.average}
+                      onChange={(e) =>
+                        updatePriceVarianceSettings({
+                          salePriceVarianceCompareModes: {
+                            ...compareModes,
+                            average: e.target.checked,
+                          },
+                        })
+                      }
+                      className="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-800">Giá bán bình quân</div>
+                      <div className="text-[10px] text-slate-500">BQ gia quyền các đơn khác</div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-slate-200 cursor-pointer select-none hover:border-amber-300 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={compareModes.defaultPrice}
+                      onChange={(e) =>
+                        updatePriceVarianceSettings({
+                          salePriceVarianceCompareModes: {
+                            ...compareModes,
+                            defaultPrice: e.target.checked,
+                          },
+                        })
+                      }
+                      className="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-800">Giá bán mặc định</div>
+                      <div className="text-[10px] text-slate-500">Theo Danh mục sản phẩm</div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-slate-200 cursor-pointer select-none hover:border-amber-300 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={compareModes.profitMargin}
+                      onChange={(e) =>
+                        updatePriceVarianceSettings({
+                          salePriceVarianceCompareModes: {
+                            ...compareModes,
+                            profitMargin: e.target.checked,
+                          },
+                        })
+                      }
+                      className="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-800">Giá bán theo TSLN</div>
+                      <div className="text-[10px] text-slate-500">Giá vốn tồn + Tỷ suất LN%</div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Section 3: Company Details & FIFO Method */}
       <form onSubmit={handleSaveCompanySettings} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
