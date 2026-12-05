@@ -34,6 +34,7 @@ import {
 import {
   createPriceVarianceContext,
   evaluateItemPriceVariance,
+  formatPriceVarianceWindowLabel,
   ItemPriceVarianceResult,
 } from '../../services/priceVarianceService';
 import {
@@ -2250,8 +2251,10 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                     <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex items-start gap-2 shadow-2xs">
                       <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                       <span>
-                        <strong>Cảnh báo biến động giá bán (&gt; ±{thr}%):</strong> Phát hiện{' '}
-                        <strong className="text-amber-900">{flaggedCount}</strong> mặt hàng có đơn giá bán chênh lệch lớn so với giá bán bình quân, giá mặc định hoặc giá theo TSLN. Vui lòng kiểm tra lại đơn giá ở các dòng đánh dấu bên dưới!
+                        <strong>
+                          Cảnh báo biến động giá bán (&gt; ±{thr}% | Áp dụng {formatPriceVarianceWindowLabel(priceVarianceCtx.config)}):
+                        </strong>{' '}
+                        Phát hiện <strong className="text-amber-900">{flaggedCount}</strong> mặt hàng có đơn giá bán chênh lệch lớn so với giá bán bình quân, giá mặc định hoặc giá theo TSLN. Vui lòng kiểm tra lại đơn giá ở các dòng đánh dấu bên dưới!
                       </span>
                     </div>
                   );

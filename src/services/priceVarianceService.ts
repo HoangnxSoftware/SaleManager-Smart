@@ -1,5 +1,6 @@
 import { AppSettings, Order, OrderItem, Product, PurchaseBill } from '../types';
-import { formatNumber, roundPrice } from '../utils/formatters';
+import { formatDate, formatNumber, roundPrice } from '../utils/formatters';
+import { getLocalTodayYMD } from './orderCodeService';
 
 export interface ReferenceDeviation {
   type: 'average' | 'default' | 'margin';
@@ -36,6 +37,20 @@ export interface NormalizedPriceVarianceConfig {
   compareAverage: boolean;
   compareDefault: boolean;
   compareMargin: boolean;
+  rawStartDate: string;
+  rawEndDate: string;
+  effectiveStartDate: string;
+  effectiveEndDate: string;
+}
+
+export function normalizePriceVarianceDateYMD(val?: string): string {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  const ymdMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (ymdMatch) return ymdMatch[1];
+  const dmyMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  return s;
 }
 
 export function getNormalizedPriceVarianceConfig(
@@ -45,6 +60,9 @@ export function getNormalizedPriceVarianceConfig(
   const thresholdPercent =
     !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 20;
   const modes = settings?.salePriceVarianceCompareModes;
+  const todayYmd = getLocalTodayYMD();
+  const rawStartDate = normalizePriceVarianceDateYMD(settings?.salePriceVarianceStartDate);
+  const rawEndDate = normalizePriceVarianceDateYMD(settings?.salePriceVarianceEndDate);
 
   return {
     enabled: Boolean(settings?.enableSalePriceVarianceAlert),
@@ -52,7 +70,29 @@ export function getNormalizedPriceVarianceConfig(
     compareAverage: modes?.average ?? true,
     compareDefault: modes?.defaultPrice ?? true,
     compareMargin: modes?.profitMargin ?? true,
+    rawStartDate,
+    rawEndDate,
+    effectiveStartDate: rawStartDate || todayYmd,
+    effectiveEndDate: rawEndDate || todayYmd,
   };
+}
+
+export function isOrderDateWithinPriceVarianceWindow(
+  orderDate: string | undefined,
+  config: NormalizedPriceVarianceConfig
+): boolean {
+  const normalizedOrderDate = normalizePriceVarianceDateYMD(orderDate);
+  if (!normalizedOrderDate) return false;
+  return (
+    normalizedOrderDate >= config.effectiveStartDate &&
+    normalizedOrderDate <= config.effectiveEndDate
+  );
+}
+
+export function formatPriceVarianceWindowLabel(config: NormalizedPriceVarianceConfig): string {
+  const startLabel = `${formatDate(config.effectiveStartDate)}${!config.rawStartDate ? ' (hiện tại)' : ''}`;
+  const endLabel = `${formatDate(config.effectiveEndDate)}${!config.rawEndDate ? ' (hiện tại)' : ''}`;
+  return `từ ${startLabel} đến ${endLabel}`;
 }
 
 export function getEffectivePostTaxPrice(item: Pick<OrderItem, 'postTaxPrice' | 'preTaxPrice' | 'vatRate'>): number {
@@ -302,6 +342,9 @@ export function evaluateItemPriceVariance(
   };
 
   if (!ctx.config.enabled) return emptyResult;
+  if (!isOrderDateWithinPriceVarianceWindow(orderDate, ctx.config)) {
+    return emptyResult;
+  }
   if (!ctx.config.compareAverage && !ctx.config.compareDefault && !ctx.config.compareMargin) {
     return emptyResult;
   }
@@ -407,6 +450,9 @@ export function evaluateOrdersPriceVariance(
 
   for (const order of orders) {
     if (order.deliveryStatus === 'cancelled' || order.deliveryStatus === 'undeliverable') {
+      continue;
+    }
+    if (!isOrderDateWithinPriceVarianceWindow(order.orderDate, config)) {
       continue;
     }
     if (!Array.isArray(order.items) || order.items.length === 0) continue;

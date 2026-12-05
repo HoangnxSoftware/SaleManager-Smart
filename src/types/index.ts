@@ -298,6 +298,8 @@ export interface AppSettings {
   enableSalePriceVarianceAlert?: boolean; // Bật/tắt cảnh báo biến động giá bán quá lớn
   salePriceVarianceThresholdPercent?: number; // Biên độ % chênh lệch tối đa cho phép (mặc định 20%)
   salePriceVarianceCompareModes?: SalePriceVarianceCompareModes; // Các mốc đối chiếu giá bán
+  salePriceVarianceStartDate?: string; // Ngày bắt đầu áp dụng cảnh báo (YYYY-MM-DD; để trống = thời điểm hiện tại)
+  salePriceVarianceEndDate?: string; // Ngày kết thúc áp dụng cảnh báo (YYYY-MM-DD; để trống = thời điểm hiện tại)
 }
 
 export interface DatabaseProfile {

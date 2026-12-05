@@ -2,7 +2,12 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Order, OrderItem, AppUser, UiTheme, Product, PurchaseBill, AppSettings } from '../../types';
 import { formatCurrency, formatNumber, formatDate, formatPaymentMethod } from '../../utils/formatters';
 import { exportOrderDetailsToExcel } from '../../services/excelService';
-import { evaluateOrdersPriceVariance, OrderPriceVarianceSummary } from '../../services/priceVarianceService';
+import {
+  evaluateOrdersPriceVariance,
+  formatPriceVarianceWindowLabel,
+  getNormalizedPriceVarianceConfig,
+  OrderPriceVarianceSummary,
+} from '../../services/priceVarianceService';
 import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import {
   Search,
@@ -866,7 +871,10 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
           <div className="flex items-start sm:items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              <strong>Cảnh báo biến động giá bán lớn (&gt; ±{settings.salePriceVarianceThresholdPercent ?? 20}%):</strong> Phát hiện <strong>{priceVarianceFlaggedItemCount}</strong> dòng mặt hàng thuộc <strong>{orderPriceVarianceMap.size}</strong> đơn hàng có đơn giá lệch đáng kể. Vui lòng kiểm tra lại cột Đơn giá bán sau thuế.
+              <strong>
+                Cảnh báo biến động giá bán lớn (&gt; ±{settings.salePriceVarianceThresholdPercent ?? 20}% | Áp dụng {formatPriceVarianceWindowLabel(getNormalizedPriceVarianceConfig(settings))}):
+              </strong>{' '}
+              Phát hiện <strong>{priceVarianceFlaggedItemCount}</strong> dòng mặt hàng thuộc <strong>{orderPriceVarianceMap.size}</strong> đơn hàng có đơn giá lệch đáng kể. Vui lòng kiểm tra lại cột Đơn giá bán sau thuế.
             </span>
           </div>
           <button

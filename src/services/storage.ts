@@ -50,6 +50,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     defaultPrice: true,
     profitMargin: true,
   },
+  salePriceVarianceStartDate: '',
+  salePriceVarianceEndDate: '',
 };
 
 export const DEFAULT_OFFICIAL_ADMIN_PASSWORD = 'Joeblack0107@';

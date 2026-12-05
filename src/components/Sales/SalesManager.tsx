@@ -35,7 +35,11 @@ import { BatchRegenerateOrderCodeModal } from './BatchRegenerateOrderCodeModal';
 import { BatchUpdateOrderCustomerModal } from './BatchUpdateOrderCustomerModal';
 import { OrderPrintModal } from '../Print/OrderPrintModal';
 import { OrderDetailsTab } from './OrderDetailsTab';
-import { evaluateOrdersPriceVariance } from '../../services/priceVarianceService';
+import {
+  evaluateOrdersPriceVariance,
+  formatPriceVarianceWindowLabel,
+  getNormalizedPriceVarianceConfig,
+} from '../../services/priceVarianceService';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
 import { ErrorBoundary } from '../Common/ErrorBoundary';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -2443,7 +2447,10 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
               <div className="flex items-start sm:items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  <strong>Cảnh báo biến động giá bán lớn (&gt; ±{settings.salePriceVarianceThresholdPercent ?? 20}%):</strong> Phát hiện <strong>{orderPriceVarianceMap.size}</strong> đơn hàng có mặt hàng lệch giá đáng kể. Vui lòng kiểm tra lại đơn giá bán.
+                  <strong>
+                    Cảnh báo biến động giá bán lớn (&gt; ±{settings.salePriceVarianceThresholdPercent ?? 20}% | Áp dụng {formatPriceVarianceWindowLabel(getNormalizedPriceVarianceConfig(settings))}):
+                  </strong>{' '}
+                  Phát hiện <strong>{orderPriceVarianceMap.size}</strong> đơn hàng có mặt hàng lệch giá đáng kể. Vui lòng kiểm tra lại đơn giá bán.
                 </span>
               </div>
               <button
