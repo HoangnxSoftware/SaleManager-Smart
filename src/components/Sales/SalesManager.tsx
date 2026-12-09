@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Customer, Order, Product, PurchaseBill, AppUser, AppSettings, DebtPayment, DeliveryStatus, DeletedOrderRecord } from '../../types';
-import { formatCurrency, formatDate, formatPaymentMethod, parsePaymentMethod, parseVietnameseNumber } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatPaymentMethod, parsePaymentMethod, parseVietnameseNumber, getQuantityDecimals, roundQuantity } from '../../utils/formatters';
 import {
   exportOrdersToExcel,
   exportOrderDetailsToExcel,
@@ -1253,7 +1253,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             row['Số lượng'] !== undefined && row['Số lượng'] !== '' && row['Số lượng'] !== null
               ? row['Số lượng']
               : row['SL'];
-          const qty = parseExcelNum(rawQtyVal, 0);
+          const qty = roundQuantity(parseExcelNum(rawQtyVal, 0), getQuantityDecimals(settings));
 
           const rawVatVal =
             row['Thuế suất (%)'] ??

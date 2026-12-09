@@ -1,8 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
-import { AppData, Order, Product, PurchaseBill } from '../../types';
+import { AppData, AppSettings, Order, Product, PurchaseBill } from '../../types';
 import { generateInventoryDetailReport } from '../../services/fifo';
-import { formatCurrency, formatDate, formatNumber } from '../../utils/formatters';
+import {
+  formatCurrency,
+  formatDate,
+  formatNumber,
+  formatQuantity,
+  getQuantityDecimals,
+  roundQuantity,
+} from '../../utils/formatters';
 import {
   X,
   Calendar,
@@ -20,6 +27,7 @@ interface ProductInventoryDetailModalProps {
   products: Product[];
   purchases: PurchaseBill[];
   orders: Order[];
+  settings?: AppSettings;
   onClose: () => void;
 }
 
@@ -47,8 +55,10 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
   products,
   purchases,
   orders,
+  settings,
   onClose,
 }) => {
+  const quantityDecimals = getQuantityDecimals(settings);
   const [preset, setPreset] = useState<QuickPreset>('all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
@@ -109,7 +119,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
         'TT Nhập': '',
         'SL Xuất': '',
         'TT Xuất': '',
-        'SL Tồn': detail.beginningQty,
+        'SL Tồn': roundQuantity(detail.beginningQty, quantityDecimals),
         'TT Tồn': detail.beginningValue,
         'Giá bán': '',
         'Doanh thu': '',
@@ -123,11 +133,11 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
         'Mã HH': m.productCode,
         'Tên HH': m.productName,
         'Đơn giá': Math.round(m.unitCost),
-        'SL Nhập': m.importQty || 0,
+        'SL Nhập': roundQuantity(m.importQty || 0, quantityDecimals),
         'TT Nhập': m.importAmount || 0,
-        'SL Xuất': m.exportQty || 0,
+        'SL Xuất': roundQuantity(m.exportQty || 0, quantityDecimals),
         'TT Xuất': m.exportAmount || 0,
-        'SL Tồn': m.balanceQty,
+        'SL Tồn': roundQuantity(m.balanceQty, quantityDecimals),
         'TT Tồn': m.balanceAmount,
         'Giá bán': m.type === 'export' ? Math.round(m.salePrice) : '',
         'Doanh thu': m.type === 'export' ? m.revenue : '',
@@ -141,11 +151,11 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
         'Mã HH': detail.productCode,
         'Tên HH': detail.productName,
         'Đơn giá': '',
-        'SL Nhập': detail.periodImportQty,
+        'SL Nhập': roundQuantity(detail.periodImportQty, quantityDecimals),
         'TT Nhập': detail.periodImportAmount,
-        'SL Xuất': detail.periodExportQty,
+        'SL Xuất': roundQuantity(detail.periodExportQty, quantityDecimals),
         'TT Xuất': detail.periodExportAmount,
-        'SL Tồn': detail.endingQty,
+        'SL Tồn': roundQuantity(detail.endingQty, quantityDecimals),
         'TT Tồn': detail.endingValue,
         'Giá bán': '',
         'Doanh thu': detail.periodRevenue,
@@ -176,11 +186,11 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
               <td class="mono bold">${escapeHtml(m.productCode)}</td>
               <td>${escapeHtml(m.productName)}</td>
               <td class="tr">${formatNumber(m.unitCost, 2)}</td>
-              <td class="tr">${m.importQty ? formatNumber(m.importQty, 2) : '0'}</td>
+              <td class="tr">${m.importQty ? formatQuantity(m.importQty, quantityDecimals) : '0'}</td>
               <td class="tr">${m.importAmount ? formatNumber(m.importAmount) : '-'}</td>
-              <td class="tr">${m.exportQty ? formatNumber(m.exportQty, 2) : '0'}</td>
+              <td class="tr">${m.exportQty ? formatQuantity(m.exportQty, quantityDecimals) : '0'}</td>
               <td class="tr">${m.exportAmount ? formatNumber(m.exportAmount) : '-'}</td>
-              <td class="tr bold">${formatNumber(m.balanceQty, 2)}</td>
+              <td class="tr bold">${formatQuantity(m.balanceQty, quantityDecimals)}</td>
               <td class="tr bold">${formatNumber(m.balanceAmount)}</td>
               <td class="tr">${m.type === 'export' ? formatNumber(m.salePrice, 2) : '-'}</td>
               <td class="tr">${m.type === 'export' ? formatNumber(m.revenue) : '-'}</td>
@@ -217,7 +227,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
   <div class="sub">Kỳ: ${startDate ? escapeHtml(formatDate(startDate)) : 'Từ đầu'} đến ${endDate ? escapeHtml(formatDate(endDate)) : 'Hiện tại'}</div>
   <div class="head">
     <div><strong>Mặt hàng: ${escapeHtml(detail.productCode)} — ${escapeHtml(detail.productName)}</strong> (${escapeHtml(detail.saleUnit)})</div>
-    <div>Tồn đầu kỳ: <strong>${formatNumber(detail.beginningQty, 2)}</strong> (${formatCurrency(detail.beginningValue)})</div>
+    <div>Tồn đầu kỳ: <strong>${formatQuantity(detail.beginningQty, quantityDecimals)}</strong> (${formatCurrency(detail.beginningValue)})</div>
   </div>
   <table>
     <thead>
@@ -244,11 +254,11 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
     <tfoot>
       <tr>
         <td colspan="7" class="tr bold">Cộng phát sinh &amp; Tồn cuối kỳ:</td>
-        <td class="tr bold">${formatNumber(detail.periodImportQty, 2)}</td>
+        <td class="tr bold">${formatQuantity(detail.periodImportQty, quantityDecimals)}</td>
         <td class="tr bold">${formatNumber(detail.periodImportAmount)}</td>
-        <td class="tr bold">${formatNumber(detail.periodExportQty, 2)}</td>
+        <td class="tr bold">${formatQuantity(detail.periodExportQty, quantityDecimals)}</td>
         <td class="tr bold">${formatNumber(detail.periodExportAmount)}</td>
-        <td class="tr bold">${formatNumber(detail.endingQty, 2)}</td>
+        <td class="tr bold">${formatQuantity(detail.endingQty, quantityDecimals)}</td>
         <td class="tr bold">${formatNumber(detail.endingValue)}</td>
         <td></td>
         <td class="tr bold">${formatNumber(detail.periodRevenue)}</td>
@@ -445,7 +455,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
               <Layers className="w-3.5 h-3.5 text-slate-400" />
             </div>
             <div className="mt-1 text-sm font-black text-slate-900 tabular-nums">
-              {formatNumber(detail.beginningQty, 2)} {detail.saleUnit}
+              {formatQuantity(detail.beginningQty, quantityDecimals)} {detail.saleUnit}
             </div>
             <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
               {formatCurrency(detail.beginningValue)}
@@ -458,7 +468,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
               <ArrowDownLeft className="w-3.5 h-3.5 text-indigo-500" />
             </div>
             <div className="mt-1 text-sm font-black text-indigo-900 tabular-nums">
-              +{formatNumber(detail.periodImportQty, 2)} {detail.saleUnit}
+              +{formatQuantity(detail.periodImportQty, quantityDecimals)} {detail.saleUnit}
             </div>
             <div className="text-[11px] text-indigo-600 tabular-nums mt-0.5">
               {formatCurrency(detail.periodImportAmount)}
@@ -471,7 +481,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
               <ArrowUpRight className="w-3.5 h-3.5 text-amber-500" />
             </div>
             <div className="mt-1 text-sm font-black text-amber-900 tabular-nums">
-              -{formatNumber(detail.periodExportQty, 2)} {detail.saleUnit}
+              -{formatQuantity(detail.periodExportQty, quantityDecimals)} {detail.saleUnit}
             </div>
             <div className="text-[11px] text-amber-700 tabular-nums mt-0.5">
               {formatCurrency(detail.periodExportAmount)}
@@ -498,7 +508,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
                 detail.endingQty < 0 ? 'text-rose-900' : 'text-emerald-950'
               }`}
             >
-              {formatNumber(detail.endingQty, 2)} {detail.saleUnit}
+              {formatQuantity(detail.endingQty, quantityDecimals)} {detail.saleUnit}
             </div>
             <div
               className={`text-[11px] font-semibold tabular-nums mt-0.5 ${
@@ -574,13 +584,13 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
                       {formatNumber(m.unitCost, 2)}
                     </td>
                     <td className="p-2.5 text-right tabular-nums text-indigo-800 font-semibold whitespace-nowrap">
-                      {m.importQty > 0 ? formatNumber(m.importQty, 2) : '0'}
+                      {m.importQty > 0 ? formatQuantity(m.importQty, quantityDecimals) : '0'}
                     </td>
                     <td className="p-2.5 text-right tabular-nums text-slate-800 whitespace-nowrap">
                       {m.importAmount > 0 ? formatNumber(m.importAmount) : '-'}
                     </td>
                     <td className="p-2.5 text-right tabular-nums text-amber-800 font-semibold whitespace-nowrap">
-                      {m.exportQty > 0 ? formatNumber(m.exportQty, 2) : '0'}
+                      {m.exportQty > 0 ? formatQuantity(m.exportQty, quantityDecimals) : '0'}
                     </td>
                     <td className="p-2.5 text-right tabular-nums text-slate-800 whitespace-nowrap">
                       {m.exportAmount > 0 ? formatNumber(m.exportAmount) : '-'}
@@ -590,7 +600,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
                         m.balanceQty < 0 ? 'text-rose-600' : 'text-slate-900'
                       }`}
                     >
-                      {formatNumber(m.balanceQty, 2)}
+                      {formatQuantity(m.balanceQty, quantityDecimals)}
                     </td>
                     <td className="p-2.5 text-right font-bold tabular-nums text-slate-900 whitespace-nowrap">
                       {formatNumber(m.balanceAmount)}
@@ -622,13 +632,13 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
                   Cộng phát sinh &amp; Tồn cuối kỳ:
                 </td>
                 <td className="p-2.5 text-right tabular-nums whitespace-nowrap text-indigo-900">
-                  {formatNumber(detail.periodImportQty, 2)}
+                  {formatQuantity(detail.periodImportQty, quantityDecimals)}
                 </td>
                 <td className="p-2.5 text-right tabular-nums whitespace-nowrap">
                   {formatNumber(detail.periodImportAmount)}
                 </td>
                 <td className="p-2.5 text-right tabular-nums whitespace-nowrap text-amber-900">
-                  {formatNumber(detail.periodExportQty, 2)}
+                  {formatQuantity(detail.periodExportQty, quantityDecimals)}
                 </td>
                 <td className="p-2.5 text-right tabular-nums whitespace-nowrap">
                   {formatNumber(detail.periodExportAmount)}
@@ -638,7 +648,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
                     detail.endingQty < 0 ? 'text-rose-600' : 'text-emerald-900'
                   }`}
                 >
-                  {formatNumber(detail.endingQty, 2)}
+                  {formatQuantity(detail.endingQty, quantityDecimals)}
                 </td>
                 <td className="p-2.5 text-right tabular-nums whitespace-nowrap text-emerald-950">
                   {formatNumber(detail.endingValue)}

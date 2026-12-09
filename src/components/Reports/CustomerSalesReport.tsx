@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { AppData, Product, Customer } from '../../types';
-import { formatDate, formatNumber } from '../../utils/formatters';
+import { formatDate, formatNumber, formatQuantity, getQuantityDecimals, roundQuantity } from '../../utils/formatters';
 import * as XLSX from 'xlsx';
 import {
   Users,
@@ -63,6 +63,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
   startDate,
   endDate,
 }) => {
+  const quantityDecimals = getQuantityDecimals(data.settings);
   const [reportType, setReportType] = useState<ReportViewType>('row');
   const [showDateDetail, setShowDateDetail] = useState<boolean>(false);
   const [customerSearch, setCustomerSearch] = useState<string>('');
@@ -562,7 +563,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
           item['Ngày bán'] = r.date ? formatDate(r.date) : '';
         }
 
-        item['Số lượng'] = r.quantity;
+        item['Số lượng'] = roundQuantity(r.quantity, quantityDecimals);
 
         return item;
       });
@@ -584,7 +585,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
         if (showDateDetail) {
           totalRow['Ngày bán'] = '';
         }
-        totalRow['Số lượng'] = rowReportTotalQty;
+        totalRow['Số lượng'] = roundQuantity(rowReportTotalQty, quantityDecimals);
         excelRows.push(totalRow);
       }
 
@@ -613,10 +614,10 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
 
         // Each individual product code column
         displayedProducts.forEach((p) => {
-          item[p.code] = r.productQuantities[p.code] || 0;
+          item[p.code] = roundQuantity(r.productQuantities[p.code] || 0, quantityDecimals);
         });
 
-        item['Tổng cộng SL'] = r.totalQuantity;
+        item['Tổng cộng SL'] = roundQuantity(r.totalQuantity, quantityDecimals);
 
         return item;
       });
@@ -636,9 +637,9 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
           totalRow['Ngày bán'] = '';
         }
         displayedProducts.forEach((p) => {
-          totalRow[p.code] = columnProductTotals.totals[p.code] || 0;
+          totalRow[p.code] = roundQuantity(columnProductTotals.totals[p.code] || 0, quantityDecimals);
         });
-        totalRow['Tổng cộng SL'] = columnProductTotals.grandSum;
+        totalRow['Tổng cộng SL'] = roundQuantity(columnProductTotals.grandSum, quantityDecimals);
         excelRows.push(totalRow);
       }
 
@@ -679,7 +680,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
           <div>
             <div className="text-[11px] font-medium text-slate-500">Tổng SL bán</div>
             <div className="text-base font-black text-emerald-700">
-              {formatNumber(grandTotalQuantity)}
+              {formatQuantity(grandTotalQuantity, quantityDecimals)}
             </div>
           </div>
           <div className="h-7 w-px bg-slate-200" />
@@ -929,7 +930,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
 
                         {/* Quantity */}
                         <td className="p-2.5 text-right font-black text-emerald-800 bg-emerald-50/20">
-                          {formatNumber(row.quantity)}
+                          {formatQuantity(row.quantity, quantityDecimals)}
                         </td>
                       </tr>
                     );
@@ -943,7 +944,7 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
                       Tổng cộng số lượng hàng bán:
                     </td>
                     <td className="p-3 text-right font-black text-emerald-900 bg-emerald-100 text-sm">
-                      {formatNumber(rowReportTotalQty)}
+                      {formatQuantity(rowReportTotalQty, quantityDecimals)}
                     </td>
                   </tr>
                 </tfoot>
@@ -1075,14 +1076,14 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
                                   : 'text-slate-300'
                               }`}
                             >
-                              {qty > 0 ? formatNumber(qty) : '—'}
+                              {qty > 0 ? formatQuantity(qty, quantityDecimals) : '—'}
                             </td>
                           );
                         })}
 
                         {/* Total Quantity */}
                         <td className="p-2.5 text-right font-black text-emerald-800 bg-emerald-50/20">
-                          {formatNumber(row.totalQuantity)}
+                          {formatQuantity(row.totalQuantity, quantityDecimals)}
                         </td>
                       </tr>
                     );
@@ -1105,12 +1106,12 @@ export const CustomerSalesReport: React.FC<CustomerSalesReportProps> = ({
                           key={p.code}
                           className="p-3 text-right font-mono font-black text-indigo-950 bg-indigo-100 border-r border-indigo-200"
                         >
-                          {totalForP > 0 ? formatNumber(totalForP) : '0'}
+                          {totalForP > 0 ? formatQuantity(totalForP, quantityDecimals) : '0'}
                         </td>
                       );
                     })}
                     <td className="p-3 text-right font-black text-emerald-950 bg-emerald-200 text-sm">
-                      {formatNumber(columnProductTotals.grandSum)}
+                      {formatQuantity(columnProductTotals.grandSum, quantityDecimals)}
                     </td>
                   </tr>
                 </tfoot>

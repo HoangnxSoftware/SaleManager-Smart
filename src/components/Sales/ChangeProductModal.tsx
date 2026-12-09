@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product, OrderItem, PurchaseBill, Order, AppSettings } from '../../types';
 import { calculateSuggestedPrices } from '../../services/fifo';
-import { formatNumber, formatDate } from '../../utils/formatters';
+import { formatNumber, formatDate, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import {
   X,
   Search,
@@ -103,6 +103,8 @@ export const ChangeProductModal: React.FC<ChangeProductModalProps> = ({
 
   if (!isOpen || !currentItem) return null;
 
+  const quantityDecimals = getQuantityDecimals(settings);
+
   const handleChooseProduct = (prod: Product, customPrice?: number) => {
     onSelectProduct(prod, {
       keepQuantity,
@@ -162,7 +164,7 @@ export const ChangeProductModal: React.FC<ChangeProductModalProps> = ({
                     Mã: {currentItem.productCode}
                   </span>
                   <span>ĐVT: <strong>{currentItem.saleUnit}</strong></span>
-                  <span>SL: <strong className="text-indigo-700">{currentItem.quantity}</strong></span>
+                  <span>SL: <strong className="text-indigo-700">{formatQuantity(currentItem.quantity, quantityDecimals)}</strong></span>
                   <span>Đơn giá: <strong className="text-blue-700">{formatNumber(currentItem.postTaxPrice)} ₫</strong></span>
                 </div>
               </div>
@@ -177,7 +179,7 @@ export const ChangeProductModal: React.FC<ChangeProductModalProps> = ({
                   onChange={(e) => setKeepQuantity(e.target.checked)}
                   className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5"
                 />
-                <span>Giữ nguyên số lượng (<strong>{currentItem.quantity}</strong> {currentItem.saleUnit})</span>
+                <span>Giữ nguyên số lượng (<strong>{formatQuantity(currentItem.quantity, quantityDecimals)}</strong> {currentItem.saleUnit})</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700 select-none">
                 <input
@@ -321,9 +323,9 @@ export const ChangeProductModal: React.FC<ChangeProductModalProps> = ({
                               ? 'bg-slate-100 text-slate-600 border border-slate-200'
                               : 'bg-rose-50 text-rose-700 border border-rose-200'
                           }`}
-                          title={`Tồn kho đến ${formatDate(orderDate)}: ${formatNumber(stock)} ${prod.saleUnit}`}
+                          title={`Tồn kho đến ${formatDate(orderDate)}: ${formatQuantity(stock, quantityDecimals)} ${prod.saleUnit}`}
                         >
-                          Tồn kho: {formatNumber(stock)} {prod.saleUnit}
+                          Tồn kho: {formatQuantity(stock, quantityDecimals)} {prod.saleUnit}
                         </span>
                       )}
                     </div>

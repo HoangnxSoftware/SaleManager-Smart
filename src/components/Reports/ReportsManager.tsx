@@ -6,7 +6,7 @@ import {
   generateFifoCostDetailsReport,
   FifoCostDetailRow
 } from '../../services/fifo';
-import { formatCurrency, formatDate, formatNumber, formatPrecise } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatNumber, formatPrecise, formatQuantity, getQuantityDecimals, roundQuantity } from '../../utils/formatters';
 import { OrderFormModal } from '../Sales/OrderFormModal';
 import * as XLSX from 'xlsx';
 import {
@@ -46,6 +46,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   onSaveOrder,
 }) => {
   const isEnterprise = settings?.uiTheme === 'enterprise_minimal';
+  const quantityDecimals = getQuantityDecimals(settings ?? data.settings);
   const [activeReport, setActiveReport] = useState<
     'inventory' | 'inventoryDetail' | 'profit' | 'costDetails' | 'customerSales'
   >('inventory');
@@ -294,15 +295,15 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
         'Mã HH': r.productCode,
         'Tên hàng hóa': r.productName,
         'ĐVT_Bán': r.saleUnit,
-        'SL Tồn đầu kỳ': r.beginningQty,
-        'SL Nhập trong kỳ': r.periodImportQty,
-        'SL Tồn cuối kỳ': r.endingQty,
-        'Tổng SL xuất': r.periodExportQty,
+        'SL Tồn đầu kỳ': roundQuantity(r.beginningQty, quantityDecimals),
+        'SL Nhập trong kỳ': roundQuantity(r.periodImportQty, quantityDecimals),
+        'SL Tồn cuối kỳ': roundQuantity(r.endingQty, quantityDecimals),
+        'Tổng SL xuất': roundQuantity(r.periodExportQty, quantityDecimals),
       };
 
       // Individual order columns
       orderCodes.forEach((code) => {
-        rowObj[`Đơn ${code}`] = r.orderExports[code] || 0;
+        rowObj[`Đơn ${code}`] = roundQuantity(r.orderExports[code] || 0, quantityDecimals);
       });
 
       return rowObj;
@@ -327,10 +328,10 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
         'Mã HH': i.productCode,
         'Tên hàng hóa': i.productName,
         'ĐVT_Bán': i.saleUnit,
-        'SL bán (Theo ĐVT_Bán)': i.quantity,
+        'SL bán (Theo ĐVT_Bán)': roundQuantity(i.quantity, quantityDecimals),
         'SL quy đổi': i.conversionRate,
         'ĐVT_Mua': i.purchaseUnit,
-        'SL xuất (Theo ĐVT_Mua)': Number(i.quantityInPurchaseUnit.toFixed(4)),
+        'SL xuất (Theo ĐVT_Mua)': roundQuantity(i.quantityInPurchaseUnit, quantityDecimals),
         'Đơn giá bán trước thuế': i.salePrice,
         'Doanh thu thuần': i.revenue,
         'Giá vốn/ĐVT_Mua (FIFO)': Number(i.unitCostFifoPurchaseUnit.toFixed(4)),
@@ -359,10 +360,10 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
         'Mã HH': r.productCode,
         'Tên hàng hóa': r.productName,
         'ĐVT_Bán': r.saleUnit,
-        'SL xuất (ĐVT_Bán)': r.lotExportQty,
+        'SL xuất (ĐVT_Bán)': roundQuantity(r.lotExportQty, quantityDecimals),
         'SL quy đổi': r.conversionRate,
         'ĐVT_Mua': r.purchaseUnit,
-        'SL xuất (ĐVT_Mua)': Number(r.lotExportQtyPurchaseUnit.toFixed(4)),
+        'SL xuất (ĐVT_Mua)': roundQuantity(r.lotExportQtyPurchaseUnit, quantityDecimals),
         'Lô nhập nguồn (Bill No)': r.lotBillNo,
         'Ngày nhập nguồn': r.lotPurchaseDate,
         'Đơn giá xuất kho (Theo ĐVT_Bán)': r.lotUnitCost,
@@ -908,20 +909,20 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                           {row.saleUnit}
                         </td>
                         <td className="p-3 text-right bg-blue-50/30 font-medium text-blue-800 border-r border-slate-100">
-                          {formatNumber(row.beginningQty)}
+                          {formatQuantity(row.beginningQty, quantityDecimals)}
                         </td>
                         <td className="p-3 text-right bg-indigo-50/40 font-bold text-indigo-800 border-r border-slate-100">
-                          {formatNumber(row.periodImportQty)}
+                          {formatQuantity(row.periodImportQty, quantityDecimals)}
                         </td>
                         <td className={`p-3 text-right border-r border-slate-100 font-black ${
                           row.endingQty < 0
                             ? 'text-red-600 bg-red-50/80 border border-red-200'
                             : 'text-emerald-800 bg-emerald-50/40'
                         }`}>
-                          {formatNumber(row.endingQty)}
+                          {formatQuantity(row.endingQty, quantityDecimals)}
                         </td>
                         <td className="p-3 text-right bg-amber-50/30 font-bold text-amber-800 border-r border-slate-100">
-                          {formatNumber(row.periodExportQty)}
+                          {formatQuantity(row.periodExportQty, quantityDecimals)}
                         </td>
 
                         {/* Order Exports per Product */}
@@ -934,7 +935,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                             >
                               {exportedQty > 0 ? (
                                 <span className="font-semibold text-indigo-900">
-                                  {formatNumber(exportedQty)}
+                                  {formatQuantity(exportedQty, quantityDecimals)}
                                 </span>
                               ) : (
                                 <span className="text-slate-300">—</span>
@@ -956,16 +957,16 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                         Tổng cộng ({filteredInventoryRows.length} mặt hàng)
                       </td>
                       <td className="p-3 text-right bg-blue-100/70 border-r border-slate-300 text-blue-900">
-                        {formatNumber(inventoryTotals.beginning)}
+                        {formatQuantity(inventoryTotals.beginning, quantityDecimals)}
                       </td>
                       <td className="p-3 text-right bg-indigo-100 border-r border-slate-300 text-indigo-950 font-black">
-                        {formatNumber(inventoryTotals.importPeriod)}
+                        {formatQuantity(inventoryTotals.importPeriod, quantityDecimals)}
                       </td>
                       <td className="p-3 text-right bg-emerald-100 border-r border-slate-300 text-emerald-950 font-black">
-                        {formatNumber(inventoryTotals.ending)}
+                        {formatQuantity(inventoryTotals.ending, quantityDecimals)}
                       </td>
                       <td className="p-3 text-right bg-amber-100 border-r border-slate-300 text-amber-950 font-black">
-                        {formatNumber(inventoryTotals.exportPeriod)}
+                        {formatQuantity(inventoryTotals.exportPeriod, quantityDecimals)}
                       </td>
 
                       {/* Total Exports per Order Column for filtered items */}
@@ -979,7 +980,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                             key={code}
                             className="p-3 text-right bg-indigo-100/60 border-r border-slate-300 text-indigo-950 font-mono font-bold"
                           >
-                            {totalForOrder > 0 ? formatNumber(totalForOrder) : '—'}
+                            {totalForOrder > 0 ? formatQuantity(totalForOrder, quantityDecimals) : '—'}
                           </td>
                         );
                       })}
@@ -1137,7 +1138,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                         <td className="p-2.5 font-mono font-semibold text-slate-700">{item.productCode}</td>
                         <td className="p-2.5 font-medium text-slate-900">{item.productName}</td>
                         <td className="p-2.5 text-center text-slate-600">{item.saleUnit}</td>
-                        <td className="p-2.5 text-right font-bold text-slate-900">{formatNumber(item.quantity)}</td>
+                        <td className="p-2.5 text-right font-bold text-slate-900">{formatQuantity(item.quantity, quantityDecimals)}</td>
                         {/* NEW: SL quy đổi, ĐVT_Mua, SL xuất theo ĐVT_Mua */}
                         <td className="p-2.5 text-center bg-indigo-50/20 font-mono text-indigo-700 font-medium">
                           {formatNumber(item.conversionRate)}
@@ -1146,7 +1147,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                           {item.purchaseUnit}
                         </td>
                         <td className="p-2.5 text-right bg-indigo-50/30 font-bold text-indigo-950">
-                          {formatNumber(item.quantityInPurchaseUnit, 2)}
+                          {formatQuantity(item.quantityInPurchaseUnit, quantityDecimals)}
                         </td>
                         <td className="p-2.5 text-right text-slate-700">{formatCurrency(item.salePrice)}</td>
                         <td className="p-2.5 text-right font-bold text-slate-900">{formatCurrency(item.revenue)}</td>
@@ -1306,7 +1307,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                           <td className="p-2.5 font-mono font-semibold text-slate-700">{row.productCode}</td>
                           <td className="p-2.5 font-medium text-slate-900">{row.productName}</td>
                           <td className="p-2.5 text-center text-slate-600">{row.saleUnit}</td>
-                          <td className="p-2.5 text-right font-bold text-slate-900">{formatNumber(row.lotExportQty)}</td>
+                          <td className="p-2.5 text-right font-bold text-slate-900">{formatQuantity(row.lotExportQty, quantityDecimals)}</td>
                           <td className="p-2.5 text-center bg-indigo-50/20 font-mono text-indigo-700">
                             {formatNumber(row.conversionRate)}
                           </td>
@@ -1314,7 +1315,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                             {row.purchaseUnit}
                           </td>
                           <td className="p-2.5 text-right bg-indigo-50/30 font-bold text-indigo-950">
-                            {formatNumber(row.lotExportQtyPurchaseUnit, 2)}
+                            {formatQuantity(row.lotExportQtyPurchaseUnit, quantityDecimals)}
                           </td>
                           <td className="p-2.5 bg-blue-50/30 font-mono font-bold text-blue-800">
                             {row.lotBillNo}

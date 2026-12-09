@@ -103,6 +103,35 @@ export function formatPrecise(val: number | undefined | null, decimals: number =
   return formatVietnameseNumber(val, decimals);
 }
 
+export function getQuantityDecimals(settings?: { quantityDecimals?: number } | null): number {
+  const raw = settings?.quantityDecimals;
+  if (typeof raw !== 'number' || Number.isNaN(raw)) return 2;
+  return Math.min(6, Math.max(0, Math.round(raw)));
+}
+
+export function roundQuantity(val: number | undefined | null, decimals: number = 2): number {
+  if (val === undefined || val === null || isNaN(val)) return 0;
+  const dec = Math.min(6, Math.max(0, Math.round(decimals)));
+  if (dec === 0) {
+    const roundedInt = Math.round(val);
+    return Math.abs(roundedInt) < 1e-12 ? 0 : roundedInt;
+  }
+  const factor = Math.pow(10, dec);
+  const rounded = Math.round((val + Number.EPSILON) * factor) / factor;
+  return Math.abs(rounded) < 1e-12 ? 0 : rounded;
+}
+
+export function formatQuantity(
+  val: number | undefined | null,
+  decimals: number = 2,
+  fallback: string = '0'
+): string {
+  if (val === undefined || val === null || isNaN(val)) return fallback;
+  const dec = Math.min(6, Math.max(0, Math.round(decimals)));
+  const rounded = roundQuantity(val, dec);
+  return formatVietnameseNumber(rounded, dec, fallback);
+}
+
 export function formatDate(dateStr: string | number | Date | undefined | null): string {
   if (!dateStr) return '';
   const d = dateStr instanceof Date ? dateStr : new Date(dateStr);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Customer, Order, OrderItem, Product, PaymentMethod, DeliveryStatus, AppUser, AppSettings, DebtPayment, PurchaseBill, DeletedOrderRecord } from '../../types';
-import { formatCurrency, formatDate, formatNumber } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatNumber, formatQuantity, getQuantityDecimals, roundQuantity } from '../../utils/formatters';
 import { CustomerModal } from './CustomerModal';
 import { useConfirm } from '../../context/ConfirmContext';
 import { calculateCurrentInventory, calculateSuggestedPrices } from '../../services/fifo';
@@ -207,6 +207,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   const [notes, setNotes] = useState('');
 
   const salePriceDecimals = settings.salePriceDecimals ?? 2;
+  const quantityDecimals = getQuantityDecimals(settings);
 
   // Session ref to prevent re-initialization on background sync/poll intervals
   const initializedSessionKeyRef = useRef<string | null>(null);
@@ -840,7 +841,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
     const oldItem = updated[index];
     if (!oldItem) return;
 
-    const qty = options.keepQuantity ? (oldItem.quantity > 0 ? oldItem.quantity : 1) : 1;
+    const qty = options.keepQuantity ? (oldItem.quantity > 0 ? roundQuantity(oldItem.quantity, quantityDecimals) : 1) : 1;
     let postTax = options.customPrice;
 
     if (postTax === undefined) {
@@ -998,7 +999,8 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   // Sync a product's planned export quantity from the 'Danh sách mặt hàng tồn' tab directly into 'items'
   const syncProductPlannedQuantity = (prod: Product, qty: number) => {
     if (isLockedCompleted) return;
-    const cleanQty = isNaN(qty) || qty <= 0 ? 0 : qty;
+    const roundedQty = roundQuantity(qty, quantityDecimals);
+    const cleanQty = isNaN(roundedQty) || roundedQty <= 0 ? 0 : roundedQty;
 
     if (cleanQty <= 0) {
       setItems((prev) => {
@@ -1744,10 +1746,10 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                       ? 'bg-slate-100 text-slate-600 border border-slate-200'
                                       : 'bg-rose-50 text-rose-700 border border-rose-200'
                                   }`}
-                                  title={`Số lượng tồn kho đến ngày ${formatDate(orderDate)}: ${formatNumber(stock)} ${p.saleUnit}`}
+                                  title={`Số lượng tồn kho đến ngày ${formatDate(orderDate)}: ${formatQuantity(stock, quantityDecimals)} ${p.saleUnit}`}
                                 >
                                   <span className="text-[10px] font-medium text-slate-500">Tồn:</span>
-                                  <span>{formatNumber(stock)}</span>
+                                  <span>{formatQuantity(stock, quantityDecimals)}</span>
                                   <span className="text-[10px] font-normal text-slate-500">{p.saleUnit}</span>
                                 </span>
                               </div>
@@ -2014,14 +2016,14 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                         : 'text-rose-600'
                                     }
                                   >
-                                    {formatNumber(stock)}
+                                    {formatQuantity(stock, quantityDecimals)}
                                   </span>
                                 </td>
                                 <td className="p-2.5 text-center bg-blue-50/20">
                                   <input
                                     type="number"
                                     min="0"
-                                    step="any"
+                                    step={quantityDecimals === 0 ? '1' : 'any'}
                                     placeholder="0"
                                     disabled={isLockedCompleted}
                                     value={inputDisplayValue}
@@ -2111,7 +2113,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                       : 'text-rose-600'
                                   }`}
                                 >
-                                  {formatNumber(stock)} {p.saleUnit}
+                                  {formatQuantity(stock, quantityDecimals)} {p.saleUnit}
                                 </span>
                               </div>
                             </div>
@@ -2124,7 +2126,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                 <input
                                   type="number"
                                   min="0"
-                                  step="any"
+                                  step={quantityDecimals === 0 ? '1' : 'any'}
                                   placeholder="0"
                                   disabled={isLockedCompleted}
                                   value={inputDisplayValue}
@@ -2162,7 +2164,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                     </span>
                     <span>
                       Tổng SL dự kiến:{' '}
-                      <strong className="text-blue-800 tabular-nums">{formatNumber(inventoryTabStats.plannedTotalQty)}</strong>
+                      <strong className="text-blue-800 tabular-nums">{formatQuantity(inventoryTabStats.plannedTotalQty, quantityDecimals)}</strong>
                     </span>
                     <span>
                       Tổng thanh toán dự kiến:{' '}
@@ -2346,9 +2348,9 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                         ? 'text-slate-600 bg-slate-100'
                                         : 'text-rose-700 bg-rose-50'
                                     }`}
-                                    title={`Số lượng tồn kho đến ngày ${formatDate(orderDate)}: ${formatNumber(stock)} ${item.saleUnit}`}
+                                    title={`Số lượng tồn kho đến ngày ${formatDate(orderDate)}: ${formatQuantity(stock, quantityDecimals)} ${item.saleUnit}`}
                                   >
-                                    (Tồn: {formatNumber(stock)} {item.saleUnit})
+                                    (Tồn: {formatQuantity(stock, quantityDecimals)} {item.saleUnit})
                                   </span>
                                 );
                               })()}
@@ -2376,10 +2378,11 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                           <td className="p-2 align-top">
                             <input
                               type="number"
-                              min="1"
-                              step="any"
+                              min="0"
+                              step={quantityDecimals === 0 ? '1' : 'any'}
                               value={item.quantity}
                               onChange={(e) => handleUpdateItem(idx, 'quantity', parseFloat(e.target.value) || 0)}
+                              onBlur={() => handleUpdateItem(idx, 'quantity', roundQuantity(item.quantity, quantityDecimals))}
                               className="w-16 px-2 py-1 text-center font-bold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                             />
                           </td>
@@ -2633,7 +2636,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                         : 'text-rose-700 bg-rose-50 border border-rose-200'
                                     }`}
                                   >
-                                    Tồn: {formatNumber(stock)} {item.saleUnit}
+                                    Tồn: {formatQuantity(stock, quantityDecimals)} {item.saleUnit}
                                   </span>
                                 )}
                               </div>
@@ -2671,10 +2674,11 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                               </label>
                               <input
                                 type="number"
-                                min="1"
-                                step="any"
+                                min="0"
+                                step={quantityDecimals === 0 ? '1' : 'any'}
                                 value={item.quantity}
                                 onChange={(e) => handleUpdateItem(idx, 'quantity', parseFloat(e.target.value) || 0)}
+                                onBlur={() => handleUpdateItem(idx, 'quantity', roundQuantity(item.quantity, quantityDecimals))}
                                 className="w-full px-2.5 py-1.5 text-center font-bold text-slate-900 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500"
                               />
                             </div>

@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Product, PurchaseBill, Order, AppUser } from '../../types';
-import { formatNumber, formatCurrency } from '../../utils/formatters';
+import { Product, PurchaseBill, Order, AppUser, AppSettings } from '../../types';
+import { formatNumber, formatCurrency, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import {
   exportProductsToExcel,
   downloadProductTemplate,
@@ -63,6 +63,7 @@ interface ProductManagerProps {
   purchases: PurchaseBill[];
   orders: Order[];
   currentUser?: AppUser | null;
+  settings?: AppSettings;
   onSaveProduct: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
   onBatchUpdateProducts: (products: Product[]) => void;
@@ -73,11 +74,13 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
   purchases,
   orders,
   currentUser,
+  settings,
   onSaveProduct,
   onDeleteProduct,
   onBatchUpdateProducts,
 }) => {
   const confirm = useConfirm();
+  const quantityDecimals = getQuantityDecimals(settings);
   // REQUIREMENT: phần Danh mục sản phẩm tài khoản nhân viên bán hàng chỉ được phép xem, không được phép chỉnh sửa
   const isReadOnly = currentUser?.role === 'salesperson';
 
@@ -842,7 +845,7 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
               Đang hiển thị <strong>{filteredProducts.length}</strong> / <strong>{products.length}</strong> sản phẩm thỏa mãn điều kiện lọc
             </span>
             <span className="font-semibold text-emerald-800">
-              Tổng SL: {formatNumber(inventoryTotals.totalStock)} • Tổng giá trị tồn: {formatCurrency(inventoryTotals.totalValue)}
+              Tổng SL: {formatQuantity(inventoryTotals.totalStock, quantityDecimals)} • Tổng giá trị tồn: {formatCurrency(inventoryTotals.totalValue)}
             </span>
           </div>
         )}
@@ -1153,7 +1156,7 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                               : 'text-emerald-950 bg-emerald-50/45'
                           }`}
                         >
-                          {formatNumber(stock)} {p.saleUnit}
+                          {formatQuantity(stock, quantityDecimals)} {p.saleUnit}
                         </td>
                       )}
                       {isColVisible('inventoryValue') && (
@@ -1299,6 +1302,7 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
           products={products}
           purchases={purchases}
           orders={orders}
+          settings={settings}
           onClose={() => setDetailLedgerProduct(null)}
         />
       )}

@@ -1073,7 +1073,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
           <div className="flex items-center gap-2">
             <Hash className="w-5 h-5 text-indigo-600" />
             <h3 className="font-bold text-slate-800 text-base">
-              Quản lý Số Thập Phân (Đơn giá mua, Đơn giá bán trước/sau thuế, Giá vốn)
+              Quản lý Số Thập Phân (Số lượng, Đơn giá mua, Đơn giá bán trước/sau thuế, Giá vốn)
             </h3>
           </div>
           <button
@@ -1088,7 +1088,41 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div className="p-4 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+            <label className="block text-xs font-bold text-teal-900 uppercase">
+              Số lượng (Nhập, Xuất, Tồn)
+            </label>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              Số chữ số thập phân tối đa khi nhập liệu, làm tròn và hiển thị số lượng hàng hóa (nhập <strong>0</strong> nếu dùng số nguyên).
+            </p>
+            <div className="flex items-center gap-2 pt-2">
+              <input
+                type="number"
+                min="0"
+                max="6"
+                value={form.quantityDecimals ?? 2}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') {
+                    setForm({ ...form, quantityDecimals: 0 });
+                    return;
+                  }
+                  const parsed = parseInt(raw, 10);
+                  if (!Number.isNaN(parsed)) {
+                    setForm({ ...form, quantityDecimals: Math.min(6, Math.max(0, parsed)) });
+                  }
+                }}
+                className="w-20 px-3 py-1.5 border border-teal-300 rounded-lg text-center font-black text-teal-900 bg-white focus:ring-2 focus:ring-teal-500"
+              />
+              <span className="text-xs text-teal-800 font-semibold">
+                {(form.quantityDecimals ?? 2) === 0
+                  ? '(Số nguyên)'
+                  : 'chữ số thập phân'}
+              </span>
+            </div>
+          </div>
+
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <label className="block text-xs font-bold text-slate-700 uppercase">
               Đơn giá mua (Đơn giá nhập)
@@ -1102,9 +1136,17 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 min="0"
                 max="10"
                 value={form.purchasePriceDecimals}
-                onChange={(e) =>
-                  setForm({ ...form, purchasePriceDecimals: parseInt(e.target.value) || 10 })
-                }
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') {
+                    setForm({ ...form, purchasePriceDecimals: 0 });
+                    return;
+                  }
+                  const parsed = parseInt(raw, 10);
+                  if (!Number.isNaN(parsed)) {
+                    setForm({ ...form, purchasePriceDecimals: Math.min(10, Math.max(0, parsed)) });
+                  }
+                }}
                 className="w-20 px-3 py-1.5 border border-slate-300 rounded-lg text-center font-bold text-slate-900 bg-white"
               />
               <span className="text-xs text-slate-600 font-medium">chữ số thập phân</span>
@@ -1124,9 +1166,17 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 min="0"
                 max="4"
                 value={form.salePriceDecimals}
-                onChange={(e) =>
-                  setForm({ ...form, salePriceDecimals: parseInt(e.target.value) || 2 })
-                }
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') {
+                    setForm({ ...form, salePriceDecimals: 0 });
+                    return;
+                  }
+                  const parsed = parseInt(raw, 10);
+                  if (!Number.isNaN(parsed)) {
+                    setForm({ ...form, salePriceDecimals: Math.min(4, Math.max(0, parsed)) });
+                  }
+                }}
                 className="w-20 px-3 py-1.5 border border-slate-300 rounded-lg text-center font-bold text-slate-900 bg-white"
               />
               <span className="text-xs text-slate-600 font-medium">chữ số thập phân</span>
@@ -1151,12 +1201,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 min="-4"
                 max="4"
                 value={form.postTaxSalePriceDecimals ?? -2}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
                   setForm({
                     ...form,
-                    postTaxSalePriceDecimals: parseInt(e.target.value) !== undefined ? parseInt(e.target.value) : -2,
-                  })
-                }
+                    postTaxSalePriceDecimals: !Number.isNaN(parsed) ? Math.min(4, Math.max(-4, parsed)) : -2,
+                  });
+                }}
                 className="w-20 px-3 py-1.5 border border-indigo-300 rounded-lg text-center font-black text-indigo-900 bg-white focus:ring-2 focus:ring-indigo-500"
               />
               <span className="text-xs text-indigo-800 font-semibold">
@@ -1186,9 +1237,17 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 min="0"
                 max="6"
                 value={form.costPriceDecimals}
-                onChange={(e) =>
-                  setForm({ ...form, costPriceDecimals: parseInt(e.target.value) || 2 })
-                }
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') {
+                    setForm({ ...form, costPriceDecimals: 0 });
+                    return;
+                  }
+                  const parsed = parseInt(raw, 10);
+                  if (!Number.isNaN(parsed)) {
+                    setForm({ ...form, costPriceDecimals: Math.min(6, Math.max(0, parsed)) });
+                  }
+                }}
                 className="w-20 px-3 py-1.5 border border-slate-300 rounded-lg text-center font-bold text-slate-900 bg-white"
               />
               <span className="text-xs text-slate-600 font-medium">chữ số thập phân</span>

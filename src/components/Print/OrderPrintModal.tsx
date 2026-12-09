@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Order, OrderItem, AppSettings, SalesInvoicePrintSettings } from '../../types';
-import { formatCurrency, formatCurrencyInWords, formatDate, formatNumber, formatPaymentMethod } from '../../utils/formatters';
+import { formatCurrency, formatCurrencyInWords, formatDate, formatNumber, formatPaymentMethod, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import {
   getEffectivePrintSettings,
   getQrPixelSize,
@@ -105,7 +105,7 @@ function renderCellHtml(colKey: string, item: OrderItem, idx: number, settings: 
     case 'saleUnit':
       return `<td style="border: 1px solid #cbd5e1; padding: 6px 5px; text-align: center; color: #334155; white-space: nowrap; width: 1%;">${escapeHtml(item.saleUnit)}</td>`;
     case 'quantity':
-      return `<td style="border: 1px solid #cbd5e1; padding: 6px 6px; text-align: right; font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%;">${formatNumber(item.quantity)}</td>`;
+      return `<td style="border: 1px solid #cbd5e1; padding: 6px 6px; text-align: right; font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%;">${formatQuantity(item.quantity, getQuantityDecimals(settings))}</td>`;
     case 'postTaxPrice':
       return `<td style="border: 1px solid #cbd5e1; padding: 6px 6px; text-align: right; font-weight: 600; color: #1e3a8a; font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%;">${formatUnitPriceDisplay(item.postTaxPrice, postTaxDec)}</td>`;
     case 'preTaxPrice':
@@ -687,7 +687,7 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
             key={colKey}
             className="border border-slate-300 px-2 py-2 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap w-[1%]"
           >
-            {formatNumber(item.quantity)}
+            {formatQuantity(item.quantity, getQuantityDecimals(settings))}
           </td>
         );
       case 'postTaxPrice':

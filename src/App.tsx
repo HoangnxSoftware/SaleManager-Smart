@@ -2157,6 +2157,7 @@ export default function App() {
               purchases={data.purchases}
               orders={data.orders}
               currentUser={currentUser}
+              settings={data.settings}
               onSaveProduct={handleSaveProduct}
               onDeleteProduct={handleDeleteProduct}
               onBatchUpdateProducts={handleBatchUpdateProducts}

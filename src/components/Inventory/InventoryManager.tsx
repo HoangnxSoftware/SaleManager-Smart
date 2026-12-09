@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Supplier, PurchaseBill, Product, AppSettings, AppUser } from '../../types';
-import { formatCurrency, formatPrecise, formatDate, formatNumber } from '../../utils/formatters';
+import { formatCurrency, formatPrecise, formatDate, formatQuantity, getQuantityDecimals, roundQuantity } from '../../utils/formatters';
 import {
   exportPurchasesToExcel,
   downloadPurchaseTemplate,
@@ -395,6 +395,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
 
   const purchaseDecimals = settings.purchasePriceDecimals ?? 10;
+  const quantityDecimals = getQuantityDecimals(settings);
 
   // Flattened items view with cumulative quantities and bill grouping
   const flattenedPurchaseItems = useMemo(() => {
@@ -1057,7 +1058,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             row['Số lượng'] !== undefined && row['Số lượng'] !== '' && row['Số lượng'] !== null
               ? Number(row['Số lượng'])
               : 0;
-          const qty = isNaN(rawQty) ? 0 : rawQty;
+          const qty = isNaN(rawQty) ? 0 : roundQuantity(rawQty, quantityDecimals);
 
           const rawAmt =
             row['Thành tiền'] !== undefined && row['Thành tiền'] !== '' && row['Thành tiền'] !== null
@@ -2270,7 +2271,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                           {/* 9. Số lượng */}
                           {isDetailColVisible('quantity') && (
                             <td className="p-2.5 text-right font-bold text-slate-900">
-                              {formatNumber(row.quantity)}
+                              {formatQuantity(row.quantity, quantityDecimals)}
                             </td>
                           )}
 
@@ -2332,7 +2333,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                           {/* 17. SL nhập lũy kế */}
                           {isDetailColVisible('cumulativeQuantity') && (
                             <td className="p-2.5 text-right bg-blue-50/60 font-bold text-blue-900 whitespace-nowrap">
-                              {formatNumber(row.cumulativeQuantity)}
+                              {formatQuantity(row.cumulativeQuantity, quantityDecimals)}
                             </td>
                           )}
 
@@ -2735,6 +2736,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           existingSuppliers={suppliers}
           existingPurchases={purchases}
           currentUser={currentUser}
+          settings={settings}
           onConfirmImport={handleConfirmSyncImport}
         />
       )}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Order, AppSettings, AppUser } from '../../types';
-import { formatCurrency, formatDate, formatNumber, formatPaymentMethod } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatPaymentMethod, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import { X, Printer, Copy, Edit, FileText, CheckCircle, Clock, Truck, AlertCircle, Ban, RotateCcw, Lock } from 'lucide-react';
 
 interface OrderDetailModalProps {
@@ -32,6 +32,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 
   const isAdmin = !currentUser || currentUser.role === 'admin';
   const isLockedCompleted = order.deliveryStatus === 'completed' && !isAdmin;
+  const quantityDecimals = getQuantityDecimals(settings);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col sm:items-center sm:justify-center p-0 sm:p-4 bg-slate-900/80 backdrop-blur-xs overflow-hidden sm:overflow-y-auto">
@@ -222,7 +223,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                       <td className="p-2.5 font-mono font-medium text-slate-700 whitespace-nowrap">{item.productCode}</td>
                       <td className="p-2.5 font-semibold text-slate-900">{item.productName}</td>
                       <td className="p-2.5 text-center text-slate-600 whitespace-nowrap">{item.saleUnit}</td>
-                      <td className="p-2.5 text-right font-bold text-slate-900 whitespace-nowrap">{formatNumber(item.quantity)}</td>
+                      <td className="p-2.5 text-right font-bold text-slate-900 whitespace-nowrap">{formatQuantity(item.quantity, quantityDecimals)}</td>
                       <td className="p-2.5 text-right font-semibold text-blue-700 whitespace-nowrap">{formatCurrency(item.postTaxPrice)}</td>
                       <td className="p-2.5 text-right text-slate-700 whitespace-nowrap">{formatCurrency(item.preTaxPrice)}</td>
                       <td className="p-2.5 text-right font-medium text-slate-800 whitespace-nowrap">{formatCurrency(item.subtotal)}</td>

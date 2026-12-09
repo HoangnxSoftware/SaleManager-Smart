@@ -1,6 +1,6 @@
 import React from 'react';
 import { PurchaseBill, AppSettings } from '../../types';
-import { formatCurrency, formatDate, formatNumber, formatPrecise } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatPrecise, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import {
   X,
   Edit,
@@ -32,6 +32,7 @@ export const PurchaseDetailModal: React.FC<PurchaseDetailModalProps> = ({
   if (!isOpen || !bill) return null;
 
   const purchaseDecimals = settings.purchasePriceDecimals ?? 10;
+  const quantityDecimals = getQuantityDecimals(settings);
   const remaining = Math.max(0, (bill.totalAmount || 0) - (bill.paidAmount || 0));
 
   const getPaymentStatusBadge = () => {
@@ -207,7 +208,7 @@ export const PurchaseDetailModal: React.FC<PurchaseDetailModalProps> = ({
                         </td>
                         <td className="p-2.5 font-medium text-slate-900">{item.productName}</td>
                         <td className="p-2.5 text-center text-slate-600">{item.purchaseUnit}</td>
-                        <td className="p-2.5 text-right font-bold text-slate-900">{formatNumber(item.quantity)}</td>
+                        <td className="p-2.5 text-right font-bold text-slate-900">{formatQuantity(item.quantity, quantityDecimals)}</td>
                         <td className="p-2.5 text-right font-mono font-semibold text-amber-900 bg-amber-50/40 whitespace-nowrap">
                           {formatPrecise(item.unitPrice, purchaseDecimals)}
                         </td>

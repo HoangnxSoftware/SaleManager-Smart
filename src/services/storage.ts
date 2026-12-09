@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bankAccount: '19036888666888',
   bankName: 'Techcombank - Chi nhánh Thăng Long',
   representative: 'Nguyễn Văn Minh - Giám đốc',
+  quantityDecimals: 2,
   purchasePriceDecimals: 10,
   salePriceDecimals: 2,
   postTaxSalePriceDecimals: -2,

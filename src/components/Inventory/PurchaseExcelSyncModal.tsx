@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Supplier, PurchaseBill, Product, AppUser } from '../../types';
-import { formatCurrency, formatNumber } from '../../utils/formatters';
+import { Supplier, PurchaseBill, Product, AppUser, AppSettings } from '../../types';
+import { formatCurrency, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -76,6 +76,7 @@ interface PurchaseExcelSyncModalProps {
   existingSuppliers: Supplier[];
   existingPurchases: PurchaseBill[];
   currentUser: AppUser;
+  settings?: AppSettings;
   onConfirmImport: (config: {
     billsToImport: PurchaseBill[];
     newProductsToCreate: Product[];
@@ -93,8 +94,10 @@ export const PurchaseExcelSyncModal: React.FC<PurchaseExcelSyncModalProps> = ({
   existingSuppliers,
   existingPurchases,
   currentUser,
+  settings,
   onConfirmImport,
 }) => {
+  const quantityDecimals = getQuantityDecimals(settings);
   // Sync options
   const [autoAddNewProducts, setAutoAddNewProducts] = useState(true);
   const [autoAddNewSuppliers, setAutoAddNewSuppliers] = useState(true);
@@ -897,7 +900,7 @@ export const PurchaseExcelSyncModal: React.FC<PurchaseExcelSyncModalProps> = ({
                                 </div>
                               </td>
                               <td className="p-2 text-right font-bold text-slate-900">
-                                {formatNumber(item.quantity)}
+                                {formatQuantity(item.quantity, quantityDecimals)}
                               </td>
                               <td className="p-2 text-right text-slate-700">
                                 {formatCurrency(item.unitPrice)}

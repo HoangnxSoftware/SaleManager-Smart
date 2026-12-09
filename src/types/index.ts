@@ -281,6 +281,7 @@ export interface AppSettings {
   representative: string;
   logoUrl?: string;
   // Decimal configs
+  quantityDecimals?: number; // Số lượng nhập/xuất/tồn kho (mặc định 2)
   purchasePriceDecimals: number; // Đơn giá mua (mặc định 10)
   salePriceDecimals: number; // Đơn giá bán trước thuế (mặc định 2)
   postTaxSalePriceDecimals?: number; // Đơn giá bán sau thuế (mặc định -2 làm tròn đến hàng chục)

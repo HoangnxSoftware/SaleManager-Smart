@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Order, OrderItem, AppUser, UiTheme, Product, PurchaseBill, AppSettings } from '../../types';
-import { formatCurrency, formatNumber, formatDate, formatPaymentMethod } from '../../utils/formatters';
+import { formatCurrency, formatNumber, formatDate, formatPaymentMethod, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
 import { exportOrderDetailsToExcel } from '../../services/excelService';
 import {
   evaluateOrdersPriceVariance,
@@ -100,6 +100,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
 }) => {
   const isEnterprise = uiTheme === 'enterprise_minimal';
   const isAdmin = !currentUser || currentUser.role === 'admin';
+  const quantityDecimals = getQuantityDecimals(settings);
   const [searchTerm, setSearchTerm] = useState('');
   const [startDate, setStartDate] = useState(initialStartDate);
   const [endDate, setEndDate] = useState(initialEndDate);
@@ -1205,7 +1206,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       {/* 10. Số lượng */}
                       {isColVisible('quantity') && (
                         <td className="p-3 text-right font-bold text-slate-900">
-                          {formatNumber(item.quantity)}
+                          {formatQuantity(item.quantity, quantityDecimals)}
                         </td>
                       )}
 

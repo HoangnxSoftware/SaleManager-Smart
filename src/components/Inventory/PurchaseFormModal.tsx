@@ -7,6 +7,8 @@ import {
   formatNumber,
   formatVietnameseNumber,
   parseVietnameseNumber,
+  getQuantityDecimals,
+  roundQuantity,
 } from '../../utils/formatters';
 import {
   X,
@@ -64,7 +66,8 @@ const VnNumberInput: React.FC<VnNumberInputProps> = ({
   const handleBlur = () => {
     setIsFocused(false);
     const parsed = parseVietnameseNumber(text);
-    const finalVal = min !== undefined ? Math.max(min, parsed) : parsed;
+    const clamped = min !== undefined ? Math.max(min, parsed) : parsed;
+    const finalVal = roundQuantity(clamped, decimals);
     onChange(finalVal);
     setText(formatVietnameseNumber(finalVal, decimals));
   };
@@ -150,6 +153,7 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
   const [paidAmount, setPaidAmount] = useState<number>(0);
 
   const purchaseDecimals = settings.purchasePriceDecimals ?? 10;
+  const quantityDecimals = getQuantityDecimals(settings);
 
   // Click outside listener for dropdowns
   useEffect(() => {
@@ -331,7 +335,7 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
     const item = { ...updated[index] };
 
     if (field === 'quantity') {
-      item.quantity = Math.max(0, val);
+      item.quantity = roundQuantity(Math.max(0, val), quantityDecimals);
       // Auto recalculate unit price with 10 decimals: Đơn giá nhập = Thành tiền / Số lượng
       item.unitPrice = item.quantity > 0 ? Number((item.amount / item.quantity).toFixed(purchaseDecimals)) : 0;
     } else if (field === 'amount') {
@@ -457,6 +461,21 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
       return;
     }
 
+    const normalizedItems = items.map((it) => {
+      const cleanQty = roundQuantity(Math.max(0, it.quantity), quantityDecimals);
+      const unitPrice = cleanQty > 0 ? Number((it.amount / cleanQty).toFixed(purchaseDecimals)) : 0;
+      return {
+        ...it,
+        quantity: cleanQty,
+        unitPrice,
+      };
+    });
+
+    if (normalizedItems.some((it) => it.quantity <= 0)) {
+      alert('Vui lòng nhập số lượng lớn hơn 0 cho tất cả mặt hàng nhập kho.');
+      return;
+    }
+
     const paymentStatus: 'paid' | 'partial' | 'unpaid' =
       paidAmount >= totals.totalAmount ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid';
 
@@ -467,7 +486,7 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
       supplierCode: selectedSupplier.code,
       supplierTaxCode: selectedSupplier.taxCode,
       supplierName: selectedSupplier.name,
-      items,
+      items: normalizedItems,
       subtotal: totals.subtotal,
       totalVat: totals.totalVat,
       totalAmount: totals.totalAmount,
@@ -911,8 +930,8 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
                             <VnNumberInput
                               value={item.quantity}
                               onChange={(val) => handleUpdateItem(idx, 'quantity', val)}
-                              decimals={4}
-                              min={0.000001}
+                              decimals={quantityDecimals}
+                              min={0}
                               className="w-24 px-2 py-1 text-right font-bold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
                             />
                           </td>
