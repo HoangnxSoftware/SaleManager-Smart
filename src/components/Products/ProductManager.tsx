@@ -5,6 +5,7 @@ import {
   exportProductsToExcel,
   downloadProductTemplate,
   parseExcelFile,
+  EXCEL_IMPORT_ACCEPT,
 } from '../../services/excelService';
 import { calculateCurrentInventory } from '../../services/fifo';
 import { ProductModal } from './ProductModal';
@@ -830,7 +831,7 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
                 <span>Nhập Excel</span>
                 <input
                   type="file"
-                  accept=".xlsx, .xls"
+                  accept={EXCEL_IMPORT_ACCEPT}
                   onChange={handleExcelImport}
                   className="hidden"
                 />

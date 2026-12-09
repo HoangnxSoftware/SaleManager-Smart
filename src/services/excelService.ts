@@ -648,14 +648,18 @@ export function downloadSupplierDebtTemplate() {
   downloadWorkbook(wb, 'Mau_Nhap_Chi_Tra_No_NCC.xlsx');
 }
 
+export const EXCEL_IMPORT_ACCEPT = '.xlsx, .xls, .xlsb';
+
 /**
- * Parses Excel file into JSON rows
+ * Parses Excel file (.xlsx, .xls, .xlsb) into JSON rows
  */
 export async function parseExcelFile(file: File): Promise<any[]> {
   const data = await file.arrayBuffer();
   const workbook = XLSX.read(data, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
   const worksheet = workbook.Sheets[firstSheetName];
+  if (!worksheet) return [];
   return XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 }
 

@@ -33,6 +33,7 @@ import {
   downloadSupplierDebtTemplate,
   exportDebtSummaryToExcel,
   exportEntityDebtDetailToExcel,
+  EXCEL_IMPORT_ACCEPT,
 } from '../../services/excelService';
 
 interface DebtManagerProps {
@@ -894,7 +895,7 @@ export const DebtManager: React.FC<DebtManagerProps> = ({
               <span>{activeTab === 'customer' ? 'Nhập Excel Thu nợ KH' : 'Nhập Excel Chi trả NCC'}</span>
               <input
                 type="file"
-                accept=".xlsx, .xls"
+                accept={EXCEL_IMPORT_ACCEPT}
                 onChange={handleExcelImportDebts}
                 className="hidden"
               />

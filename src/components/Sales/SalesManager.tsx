@@ -9,6 +9,7 @@ import {
   normalizeExcelDateToYMD,
   exportCustomersToExcel,
   downloadCustomerTemplate,
+  EXCEL_IMPORT_ACCEPT,
 } from '../../services/excelService';
 import { OrderFormModal } from './OrderFormModal';
 import { OrderDetailModal } from './OrderDetailModal';
@@ -1548,7 +1549,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       <span>Nhập Excel</span>
                       <input
                         type="file"
-                        accept=".xlsx, .xls"
+                        accept={EXCEL_IMPORT_ACCEPT}
                         onChange={handleExcelImport}
                         className="hidden"
                       />
@@ -2378,7 +2379,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                     <span>Nhập Excel</span>
                     <input
                       type="file"
-                      accept=".xlsx, .xls"
+                      accept={EXCEL_IMPORT_ACCEPT}
                       onChange={handleExcelImport}
                       className="hidden"
                     />
@@ -3240,7 +3241,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                 <span>Nhập Excel</span>
                 <input
                   type="file"
-                  accept=".xlsx, .xls"
+                  accept={EXCEL_IMPORT_ACCEPT}
                   onChange={handleCustomerExcelImport}
                   className="hidden"
                 />

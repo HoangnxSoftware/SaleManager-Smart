@@ -7,6 +7,7 @@ import {
   parseExcelFile,
   exportSuppliersToExcel,
   downloadSupplierTemplate,
+  EXCEL_IMPORT_ACCEPT,
 } from '../../services/excelService';
 import { PurchaseFormModal } from './PurchaseFormModal';
 import { PurchaseDetailModal } from './PurchaseDetailModal';
@@ -1779,7 +1780,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   <span>Nhập từ Excel</span>
                   <input
                     type="file"
-                    accept=".xlsx, .xls"
+                    accept={EXCEL_IMPORT_ACCEPT}
                     onChange={handleExcelImport}
                     className="hidden"
                   />
@@ -2508,7 +2509,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 <span>Nhập Excel</span>
                 <input
                   type="file"
-                  accept=".xlsx, .xls"
+                  accept={EXCEL_IMPORT_ACCEPT}
                   onChange={handleSupplierExcelImport}
                   className="hidden"
                 />
