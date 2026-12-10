@@ -1079,7 +1079,7 @@ export default function App() {
       'import_excel',
       'customer',
       `${newOrUpdatedCustomers.length} khách hàng`,
-      `Nhập/cập nhật hàng loạt ${newOrUpdatedCustomers.length} khách hàng từ file Excel`
+      `Cập nhật/nhập hàng loạt ${newOrUpdatedCustomers.length} khách hàng`
     );
   };
 
@@ -1212,7 +1212,7 @@ export default function App() {
       'import_excel',
       'supplier',
       `${newOrUpdatedSuppliers.length} NCC`,
-      `Nhập/cập nhật hàng loạt ${newOrUpdatedSuppliers.length} đơn vị cung cấp từ Excel`
+      `Cập nhật/nhập hàng loạt ${newOrUpdatedSuppliers.length} đơn vị cung cấp`
     );
   };
 
@@ -1229,6 +1229,27 @@ export default function App() {
       sup?.name || `NCC ${supplierId}`,
       `Xóa đơn vị cung cấp: ${sup?.name || supplierId} (Mã: ${sup?.code || '—'})`,
       supplierId
+    );
+  };
+
+  const handleBatchDeleteSuppliers = (supplierIds: string[]) => {
+    if (!supplierIds || supplierIds.length === 0) return;
+    const idSet = new Set(supplierIds);
+    const deletedSuppliers = data.suppliers.filter((s) => idSet.has(s.id));
+
+    setData((prev) => ({
+      ...prev,
+      suppliers: prev.suppliers.filter((s) => !idSet.has(s.id)),
+    }));
+
+    logUserAction(
+      'delete',
+      'supplier',
+      `${deletedSuppliers.length} ĐVCC`,
+      `Xóa hàng loạt ${deletedSuppliers.length} đơn vị cung cấp: ${deletedSuppliers
+        .map((s) => s.code)
+        .slice(0, 5)
+        .join(', ')}${deletedSuppliers.length > 5 ? '...' : ''}`
     );
   };
 
@@ -2136,6 +2157,7 @@ export default function App() {
             <InventoryManager
               purchases={data.purchases}
               suppliers={data.suppliers}
+              customers={data.customers}
               products={data.products}
               currentUser={currentUser}
               settings={data.settings}
@@ -2145,7 +2167,10 @@ export default function App() {
               onBatchUpdatePurchases={handleBatchUpdatePurchases}
               onSaveSupplier={handleSaveSupplier}
               onDeleteSupplier={handleDeleteSupplier}
+              onBatchDeleteSuppliers={handleBatchDeleteSuppliers}
               onBatchUpdateSuppliers={handleBatchUpdateSuppliers}
+              onSaveCustomer={handleSaveCustomer}
+              onBatchUpdateCustomers={handleBatchUpdateCustomers}
               onAddNewProduct={handleSaveProduct}
               onBatchUpdateProducts={handleBatchUpdateProducts}
             />

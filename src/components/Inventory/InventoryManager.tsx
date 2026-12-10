@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Supplier, PurchaseBill, Product, AppSettings, AppUser } from '../../types';
+import { Customer, Supplier, PurchaseBill, Product, AppSettings, AppUser } from '../../types';
 import { formatCurrency, formatPrecise, formatDate, formatQuantity, getQuantityDecimals, roundQuantity } from '../../utils/formatters';
 import {
   exportPurchasesToExcel,
@@ -12,6 +12,13 @@ import {
 import { PurchaseFormModal } from './PurchaseFormModal';
 import { PurchaseDetailModal } from './PurchaseDetailModal';
 import { SupplierModal } from './SupplierModal';
+import { BatchUpdateSuppliersModal } from './BatchUpdateSuppliersModal';
+import { AddSuppliersToCustomersModal } from './AddSuppliersToCustomersModal';
+import { SupplierCustomerSyncModal } from './SupplierCustomerSyncModal';
+import {
+  compareSupplierWithCustomers,
+  SupplierCustomerComparison,
+} from '../../services/supplierCustomerSyncService';
 import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import { ExcelDuplicateConflictModal, ConflictItem } from '../Common/ExcelDuplicateConflictModal';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
@@ -38,7 +45,10 @@ import {
   CheckSquare,
   Square,
   Calendar,
-  X
+  X,
+  UserPlus,
+  RefreshCw,
+  CheckCircle2
 } from 'lucide-react';
 
 const PURCHASE_DETAIL_COLS_STORAGE_KEY = 'sm_cols_purchase_details_v1';
@@ -89,6 +99,7 @@ const toLocalDateStr = (d: Date) => {
 interface InventoryManagerProps {
   purchases: PurchaseBill[];
   suppliers: Supplier[];
+  customers?: Customer[];
   products: Product[];
   currentUser: AppUser;
   settings: AppSettings;
@@ -98,7 +109,10 @@ interface InventoryManagerProps {
   onBatchUpdatePurchases: (bills: PurchaseBill[]) => void;
   onSaveSupplier: (supplier: Supplier) => void;
   onDeleteSupplier: (supplierId: string) => void;
+  onBatchDeleteSuppliers?: (supplierIds: string[]) => void;
   onBatchUpdateSuppliers?: (suppliers: Supplier[]) => void;
+  onSaveCustomer?: (customer: Customer) => void;
+  onBatchUpdateCustomers?: (customers: Customer[]) => void;
   onAddNewProduct: (product: Product) => void;
   onBatchUpdateProducts?: (products: Product[]) => void;
 }
@@ -106,6 +120,7 @@ interface InventoryManagerProps {
 export const InventoryManager: React.FC<InventoryManagerProps> = ({
   purchases,
   suppliers,
+  customers = [],
   products,
   currentUser,
   settings,
@@ -115,7 +130,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   onBatchUpdatePurchases,
   onSaveSupplier,
   onDeleteSupplier,
+  onBatchDeleteSuppliers,
   onBatchUpdateSuppliers,
+  onSaveCustomer,
+  onBatchUpdateCustomers,
   onAddNewProduct,
   onBatchUpdateProducts,
 }) => {
@@ -721,10 +739,38 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
   };
 
-  // Filtered suppliers with duplicate tax filtering & sorting
+  // Filtered suppliers with duplicate tax filtering, customer diff filtering, multi-select & sorting
   const [supplierFilterDuplicateTax, setSupplierFilterDuplicateTax] = useState(false);
+  const [supplierFilterCustomerDiff, setSupplierFilterCustomerDiff] = useState(false);
   const [supplierSortField, setSupplierSortField] = useState<'default' | 'code' | 'taxCode'>('default');
   const [supplierSortDirection, setSupplierSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  // Supplier multi-select & batch actions state
+  const [selectedSupplierIds, setSelectedSupplierIds] = useState<string[]>([]);
+  const [isBatchUpdateSuppliersOpen, setIsBatchUpdateSuppliersOpen] = useState(false);
+  const [suppliersToAddCustomer, setSuppliersToAddCustomer] = useState<Supplier[] | null>(null);
+  const [syncModalSuppliers, setSyncModalSuppliers] = useState<Supplier[] | null>(null);
+  const [syncModalInitialFilter, setSyncModalInitialFilter] = useState<'all' | 'diff' | 'matched_same' | 'unmatched' | undefined>(undefined);
+  const [supplierActionBanner, setSupplierActionBanner] = useState<string | null>(null);
+
+  // Compare suppliers against Customers catalog (by Code & Tax Code)
+  const supplierComparisonMap = useMemo(() => {
+    const map = new Map<string, SupplierCustomerComparison>();
+    suppliers.forEach((s) => {
+      map.set(s.id, compareSupplierWithCustomers(s, customers));
+    });
+    return map;
+  }, [suppliers, customers]);
+
+  const supplierCustomerDiffCount = useMemo(() => {
+    let count = 0;
+    suppliers.forEach((s) => {
+      if (supplierComparisonMap.get(s.id)?.hasDiff) {
+        count += 1;
+      }
+    });
+    return count;
+  }, [suppliers, supplierComparisonMap]);
 
   // Duplicate tax codes check for suppliers (REQUIREMENT: nếu trong danh mục có trùng mã số thuế thì bôi đỏ)
   const duplicateSupplierTaxCodes = useMemo(() => {
@@ -766,6 +812,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       list = list.filter((s) => s.taxCode && duplicateSupplierTaxCodes.has(s.taxCode.trim()));
     }
 
+    if (supplierFilterCustomerDiff) {
+      list = list.filter((s) => supplierComparisonMap.get(s.id)?.hasDiff);
+    }
+
     if (supplierSortField !== 'default') {
       list = [...list].sort((a, b) => {
         let valA = '';
@@ -788,7 +838,104 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
 
     return list;
-  }, [suppliers, supplierSearch, supplierFilterDuplicateTax, duplicateSupplierTaxCodes, supplierSortField, supplierSortDirection]);
+  }, [
+    suppliers,
+    supplierSearch,
+    supplierFilterDuplicateTax,
+    supplierFilterCustomerDiff,
+    duplicateSupplierTaxCodes,
+    supplierComparisonMap,
+    supplierSortField,
+    supplierSortDirection,
+  ]);
+
+  const validSelectedSupplierIds = useMemo(() => {
+    const existingIds = new Set(suppliers.map((s) => s.id));
+    return selectedSupplierIds.filter((id) => existingIds.has(id));
+  }, [selectedSupplierIds, suppliers]);
+
+  const selectedSuppliersList = useMemo(() => {
+    const idSet = new Set(validSelectedSupplierIds);
+    return suppliers.filter((s) => idSet.has(s.id));
+  }, [suppliers, validSelectedSupplierIds]);
+
+  const allFilteredSuppliersSelected = useMemo(() => {
+    if (filteredSuppliers.length === 0) return false;
+    const idSet = new Set(validSelectedSupplierIds);
+    return filteredSuppliers.every((s) => idSet.has(s.id));
+  }, [filteredSuppliers, validSelectedSupplierIds]);
+
+  const handleToggleSelectAllSuppliers = () => {
+    const filteredIds = filteredSuppliers.map((s) => s.id);
+    if (filteredIds.length === 0) return;
+    if (allFilteredSuppliersSelected) {
+      const filteredSet = new Set(filteredIds);
+      setSelectedSupplierIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedSupplierIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  };
+
+  const handleToggleSelectSupplier = (supplierId: string) => {
+    setSelectedSupplierIds((prev) =>
+      prev.includes(supplierId) ? prev.filter((id) => id !== supplierId) : [...prev, supplierId]
+    );
+  };
+
+  const handleBatchDeleteSelectedSuppliers = async () => {
+    if (validSelectedSupplierIds.length === 0) return;
+    const ok = await confirm({
+      title: 'Xác nhận xóa đơn vị cung cấp đã chọn',
+      message: `Bạn có chắc chắn muốn xóa ${validSelectedSupplierIds.length} đơn vị cung cấp đã chọn khỏi danh mục không?`,
+      confirmText: `Xóa ${validSelectedSupplierIds.length} ĐVCC`,
+      type: 'danger',
+    });
+    if (!ok) return;
+
+    if (onBatchDeleteSuppliers) {
+      onBatchDeleteSuppliers(validSelectedSupplierIds);
+    } else {
+      validSelectedSupplierIds.forEach((id) => onDeleteSupplier(id));
+    }
+    setSupplierActionBanner(`Đã xóa ${validSelectedSupplierIds.length} đơn vị cung cấp khỏi danh mục.`);
+    setSelectedSupplierIds([]);
+  };
+
+  const handleApplyBatchUpdateSuppliers = (updatedSuppliers: Supplier[]) => {
+    if (updatedSuppliers.length === 0) return;
+    if (onBatchUpdateSuppliers) {
+      onBatchUpdateSuppliers(updatedSuppliers);
+    } else {
+      updatedSuppliers.forEach((s) => onSaveSupplier(s));
+    }
+    setSupplierActionBanner(`Đã cập nhật thông tin cho ${updatedSuppliers.length} đơn vị cung cấp.`);
+    setSelectedSupplierIds([]);
+  };
+
+  const handleApplyAddSuppliersToCustomers = (customersToSave: Customer[]) => {
+    if (customersToSave.length === 0) return;
+    if (onBatchUpdateCustomers) {
+      onBatchUpdateCustomers(customersToSave);
+    } else if (onSaveCustomer) {
+      customersToSave.forEach((c) => onSaveCustomer(c));
+    }
+    setSupplierActionBanner(
+      `Đã thêm/cập nhật ${customersToSave.length} đơn vị vào Danh sách Khách hàng (Mặc định: Tổ chức).`
+    );
+    setSelectedSupplierIds([]);
+  };
+
+  const handleApplySyncFromCustomers = (updatedSuppliers: Supplier[]) => {
+    if (updatedSuppliers.length === 0) return;
+    if (onBatchUpdateSuppliers) {
+      onBatchUpdateSuppliers(updatedSuppliers);
+    } else {
+      updatedSuppliers.forEach((s) => onSaveSupplier(s));
+    }
+    setSupplierActionBanner(
+      `Đã đồng bộ thông tin cho ${updatedSuppliers.length} đơn vị cung cấp từ Danh sách Khách hàng.`
+    );
+  };
 
   const handleSupplierSort = (field: 'code' | 'taxCode') => {
     if (supplierSortField === field) {
@@ -2451,6 +2598,30 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 )}
               </button>
 
+              {/* Customer Mismatch Filter Toggle (Yellow Warning) */}
+              <button
+                type="button"
+                onClick={() => setSupplierFilterCustomerDiff(!supplierFilterCustomerDiff)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                  supplierFilterCustomerDiff
+                    ? 'bg-amber-100 text-amber-900 border-amber-400 ring-2 ring-amber-400 shadow-xs'
+                    : supplierCustomerDiffCount > 0
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                }`}
+                title="Lọc các đơn vị cung cấp có thông tin khác với Danh sách Khách hàng (cảnh báo vàng)"
+              >
+                <AlertTriangle className={`w-3.5 h-3.5 ${supplierFilterCustomerDiff || supplierCustomerDiffCount > 0 ? 'text-amber-600' : 'text-slate-400'}`} />
+                <span>Lệch DS KH</span>
+                {supplierCustomerDiffCount > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                    supplierFilterCustomerDiff ? 'bg-amber-600 text-white' : 'bg-amber-200 text-amber-900'
+                  }`}>
+                    {supplierCustomerDiffCount} ĐVCC
+                  </span>
+                )}
+              </button>
+
               {/* Sort selector */}
               <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-700">
                 <span className="text-slate-500 font-medium whitespace-nowrap">Sắp xếp:</span>
@@ -2481,6 +2652,29 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Sync / Check Suppliers against Customer List */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncModalInitialFilter(supplierCustomerDiffCount > 0 ? 'diff' : 'all');
+                  setSyncModalSuppliers(suppliers);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-semibold text-xs transition-colors cursor-pointer border ${
+                  supplierCustomerDiffCount > 0
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
+                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'
+                }`}
+                title="Đối chiếu & đồng bộ thông tin Đơn vị cung cấp từ Danh sách Khách hàng qua Mã và MST"
+              >
+                <RefreshCw className={`w-4 h-4 ${supplierCustomerDiffCount > 0 ? 'text-amber-600' : 'text-indigo-600'}`} />
+                <span>Đồng bộ / Kiểm tra từ DS KH</span>
+                {supplierCustomerDiffCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-bold">
+                    {supplierCustomerDiffCount}
+                  </span>
+                )}
+              </button>
+
               {/* Download Excel Template */}
               <button
                 type="button"
@@ -2530,6 +2724,23 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </div>
           </div>
 
+          {/* ACTION SUCCESS BANNER */}
+          {supplierActionBanner && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-medium">{supplierActionBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSupplierActionBanner(null)}
+                className="p-1 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* DUPLICATE TAX CODE ALERT BANNER */}
           {duplicateSupplierTaxCodes.size > 0 && (
             <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
@@ -2549,11 +2760,119 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </div>
           )}
 
+          {/* CUSTOMER MISMATCH YELLOW ALERT BANNER */}
+          {supplierCustomerDiffCount > 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <strong>Cảnh báo lệch thông tin với Danh sách Khách hàng:</strong> Phát hiện{' '}
+                  <strong>{supplierCustomerDiffCount}</strong> đơn vị cung cấp có thông tin khác với bản ghi tương ứng trong Danh sách Khách hàng (đối chiếu qua Mã hoặc MST — các dòng được cảnh báo vàng bên dưới).
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setSupplierFilterCustomerDiff(!supplierFilterCustomerDiff)}
+                  className="px-3 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-400 rounded-lg font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {supplierFilterCustomerDiff ? 'Xem tất cả ĐVCC' : 'Lọc ĐVCC lệch DS KH'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncModalInitialFilter('diff');
+                    setSyncModalSuppliers(suppliers);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Kiểm tra & Đồng bộ ngay
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* MULTI-SELECT SUPPLIER BATCH ACTION BAR */}
+          {validSelectedSupplierIds.length > 0 && (
+            <div className="p-3 bg-teal-50/90 border border-teal-300 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm text-teal-950">
+                <CheckSquare className="w-4 h-4 text-teal-700 shrink-0" />
+                <span>
+                  Đã chọn <strong>{validSelectedSupplierIds.length}</strong> đơn vị cung cấp
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSupplierIds([])}
+                  className="text-xs text-teal-700 hover:text-teal-900 underline font-medium cursor-pointer ml-1"
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsBatchUpdateSuppliersOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <Edit className="w-3.5 h-3.5" />
+                  Cập nhật thông tin ({validSelectedSupplierIds.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSuppliersToAddCustomer(selectedSuppliersList)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                  title="Thêm các đơn vị cung cấp đã chọn vào Danh sách Khách hàng (mặc định: Tổ chức)"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Thêm sang DS Khách hàng ({validSelectedSupplierIds.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncModalInitialFilter('all');
+                    setSyncModalSuppliers(selectedSuppliersList);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Đồng bộ từ DS KH ({validSelectedSupplierIds.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBatchDeleteSelectedSuppliers}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Xóa ĐVCC ({validSelectedSupplierIds.length})
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs sm:text-sm text-left border-collapse">
                 <thead className="bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs">
                   <tr>
+                    <th className="p-3 w-10 text-center">
+                      <button
+                        type="button"
+                        onClick={handleToggleSelectAllSuppliers}
+                        className="p-0.5 text-slate-600 hover:text-teal-700 cursor-pointer inline-flex items-center justify-center"
+                        title={allFilteredSuppliersSelected ? 'Bỏ chọn tất cả đang lọc' : 'Chọn tất cả đang lọc'}
+                      >
+                        {allFilteredSuppliersSelected ? (
+                          <CheckSquare className="w-4 h-4 text-teal-600" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-400" />
+                        )}
+                      </button>
+                    </th>
                     <th className="p-3 w-10 text-left">STT</th>
                     <th
                       onClick={() => handleSupplierSort('code')}
@@ -2604,21 +2923,26 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {filteredSuppliers.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="p-10 text-center text-slate-500">
+                      <td colSpan={12} className="p-10 text-center text-slate-500">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Building2 className="w-8 h-8 text-slate-300" />
                           <p className="font-semibold text-slate-600">
                             {supplierFilterDuplicateTax
                               ? 'Không tìm thấy nhà cung cấp nào trùng mã số thuế.'
+                              : supplierFilterCustomerDiff
+                              ? 'Không có đơn vị cung cấp nào lệch thông tin với Danh sách Khách hàng.'
                               : 'Không tìm thấy nhà cung cấp nào phù hợp.'}
                           </p>
-                          {supplierFilterDuplicateTax && (
+                          {(supplierFilterDuplicateTax || supplierFilterCustomerDiff) && (
                             <button
                               type="button"
-                              onClick={() => setSupplierFilterDuplicateTax(false)}
+                              onClick={() => {
+                                setSupplierFilterDuplicateTax(false);
+                                setSupplierFilterCustomerDiff(false);
+                              }}
                               className="text-xs text-teal-600 hover:text-teal-800 underline font-semibold mt-1 cursor-pointer"
                             >
-                              Bỏ lọc trùng MST và hiển thị tất cả nhà cung cấp
+                              Bỏ bộ lọc và hiển thị tất cả nhà cung cấp
                             </button>
                           )}
                         </div>
@@ -2626,19 +2950,62 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     </tr>
                   ) : (
                     filteredSuppliers.map((sup, idx) => {
-                      const isDupTax = sup.taxCode && duplicateSupplierTaxCodes.has(sup.taxCode.trim());
+                      const isDupTax = Boolean(sup.taxCode && duplicateSupplierTaxCodes.has(sup.taxCode.trim()));
+                      const comp = supplierComparisonMap.get(sup.id);
+                      const hasCustomerDiff = Boolean(comp?.hasDiff);
+                      const isSelected = validSelectedSupplierIds.includes(sup.id);
+
+                      const diffTooltip = hasCustomerDiff && comp
+                        ? `Thông tin khác với KH "${comp.matchedCustomer?.code} - ${comp.matchedCustomer?.name}" (${comp.matchLabel}):\n` +
+                          comp.diffs
+                            .map(
+                              (d) =>
+                                `• ${d.label}: ĐVCC "${d.supplierValue || 'Trống'}" ≠ KH "${d.customerValue || 'Trống'}"`
+                            )
+                            .join('\n')
+                        : '';
+
                       return (
                         <tr
                           key={sup.id}
                           className={`transition-colors ${
                             isDupTax
                               ? 'bg-rose-50/70 hover:bg-rose-100/70 border-l-4 border-l-rose-500'
+                              : hasCustomerDiff
+                              ? 'bg-amber-50/75 hover:bg-amber-100/75 border-l-4 border-l-amber-500'
+                              : isSelected
+                              ? 'bg-teal-50/60 hover:bg-teal-50'
                               : 'hover:bg-slate-50/70'
                           }`}
                         >
+                          <td className="p-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleToggleSelectSupplier(sup.id)}
+                              className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                              aria-label={`Chọn ${sup.name}`}
+                            />
+                          </td>
                           <td className="p-3 text-center text-slate-400">{idx + 1}</td>
                           <td className="p-3 font-mono font-bold text-teal-800">{sup.code}</td>
-                          <td className="p-3 font-semibold text-slate-900">{sup.name}</td>
+                          <td className="p-3 font-semibold text-slate-900">
+                            <div>{sup.name}</div>
+                            {hasCustomerDiff && comp && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSyncModalInitialFilter('diff');
+                                  setSyncModalSuppliers([sup]);
+                                }}
+                                title={diffTooltip}
+                                className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-bold cursor-pointer transition-colors"
+                              >
+                                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                <span>Lệch DS KH ({comp.diffs.length} trường)</span>
+                              </button>
+                            )}
+                          </td>
                           <td className="p-3 text-slate-600">{sup.shortName}</td>
                           <td className="p-3 font-mono text-indigo-700">{sup.softwareCode || '—'}</td>
                           <td className="p-3 text-slate-700">{sup.reconciliationName || '—'}</td>
@@ -2658,6 +3025,14 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                           <td className="p-3 text-slate-500 text-xs">{sup.notes || '—'}</td>
                           <td className="p-3 text-center">
                             <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setSuppliersToAddCustomer([sup])}
+                                className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer"
+                                title="Thêm sang Danh sách Khách hàng (Mặc định: Tổ chức)"
+                              >
+                                <UserPlus className="w-4 h-4" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2785,6 +3160,39 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           initialSupplier={editingSupplier}
           existingCount={suppliers.length}
           existingSuppliers={suppliers}
+        />
+      )}
+
+      {/* Batch Update Suppliers Modal */}
+      {isBatchUpdateSuppliersOpen && (
+        <BatchUpdateSuppliersModal
+          isOpen={isBatchUpdateSuppliersOpen}
+          suppliers={selectedSuppliersList}
+          onClose={() => setIsBatchUpdateSuppliersOpen(false)}
+          onApply={handleApplyBatchUpdateSuppliers}
+        />
+      )}
+
+      {/* Add Suppliers to Customer List Modal (Defaults type to 'organization') */}
+      {suppliersToAddCustomer && (
+        <AddSuppliersToCustomersModal
+          isOpen={Boolean(suppliersToAddCustomer)}
+          suppliers={suppliersToAddCustomer}
+          existingCustomers={customers}
+          onClose={() => setSuppliersToAddCustomer(null)}
+          onApply={handleApplyAddSuppliersToCustomers}
+        />
+      )}
+
+      {/* Sync / Inspect Suppliers against Customer List Modal */}
+      {syncModalSuppliers && (
+        <SupplierCustomerSyncModal
+          isOpen={Boolean(syncModalSuppliers)}
+          suppliers={syncModalSuppliers}
+          customers={customers}
+          initialFilter={syncModalInitialFilter}
+          onClose={() => setSyncModalSuppliers(null)}
+          onApplySync={handleApplySyncFromCustomers}
         />
       )}
     </div>
