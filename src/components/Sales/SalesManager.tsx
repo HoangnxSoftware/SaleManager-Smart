@@ -41,6 +41,7 @@ import {
   formatPriceVarianceWindowLabel,
   getNormalizedPriceVarianceConfig,
 } from '../../services/priceVarianceService';
+import { evaluateOrdersNegativeStock } from '../../services/negativeStockService';
 import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
 import { ErrorBoundary } from '../Common/ErrorBoundary';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -280,6 +281,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   const [customerFilterDuplicateTax, setCustomerFilterDuplicateTax] = useState(false);
   const [filterDuplicateOrderCode, setFilterDuplicateOrderCode] = useState(false);
   const [filterPriceVarianceOrder, setFilterPriceVarianceOrder] = useState(false);
+  const [filterNegativeStockOrder, setFilterNegativeStockOrder] = useState(false);
   const [customerSortField, setCustomerSortField] = useState<'default' | 'code' | 'taxCode' | 'type'>('default');
   const [customerSortDirection, setCustomerSortDirection] = useState<'asc' | 'desc'>('asc');
 
@@ -321,6 +323,20 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       setFilterPriceVarianceOrder(false);
     }
   }, [settings.enableSalePriceVarianceAlert, orderPriceVarianceMap.size]);
+
+  const negativeStockEvaluation = useMemo(() => {
+    return evaluateOrdersNegativeStock(uniqueOrders, products, purchases, settings);
+  }, [uniqueOrders, products, purchases, settings]);
+
+  const orderNegativeStockMap = negativeStockEvaluation.orderMap;
+  const negativeStockCutoffYmd = negativeStockEvaluation.cutoffYmd;
+  const negativeStockProductCount = negativeStockEvaluation.negativeProductCodes.size;
+
+  useEffect(() => {
+    if (orderNegativeStockMap.size === 0) {
+      setFilterNegativeStockOrder(false);
+    }
+  }, [orderNegativeStockMap.size]);
 
   const filteredOrders = useMemo(() => {
     const q = searchTerm.toLowerCase();
@@ -371,7 +387,18 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
         !settings.enableSalePriceVarianceAlert ||
         orderPriceVarianceMap.has(o.id);
 
-      return matchSearch && matchStatus && matchDate && matchSalesperson && matchDuplicateOrder && matchPriceVariance;
+      const matchNegativeStock =
+        !filterNegativeStockOrder || orderNegativeStockMap.has(o.id);
+
+      return (
+        matchSearch &&
+        matchStatus &&
+        matchDate &&
+        matchSalesperson &&
+        matchDuplicateOrder &&
+        matchPriceVariance &&
+        matchNegativeStock
+      );
     }).sort((a, b) => {
       const dir = orderSortDirection === 'asc' ? 1 : -1;
       const codeA = String(a.orderCode || '');
@@ -389,7 +416,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       if (codeCmp !== 0) return codeCmp * dir;
       return String(a.createdAt || '').localeCompare(String(b.createdAt || '')) * dir;
     });
-  }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, filterDuplicateOrderCode, duplicateOrderCodes, filterPriceVarianceOrder, settings.enableSalePriceVarianceAlert, orderPriceVarianceMap, customers, products, users, orderSortField, orderSortDirection]);
+  }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, filterDuplicateOrderCode, duplicateOrderCodes, filterPriceVarianceOrder, settings.enableSalePriceVarianceAlert, orderPriceVarianceMap, filterNegativeStockOrder, orderNegativeStockMap, customers, products, users, orderSortField, orderSortDirection]);
 
   // Duplicate tax codes check for customers (REQUIREMENT: nếu trong danh mục có trùng mã số thuế thì bôi đỏ)
   const duplicateTaxCodes = useMemo(() => {
@@ -2442,6 +2469,29 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             </div>
           )}
 
+          {/* NEGATIVE STOCK RED ALERT BANNER */}
+          {orderNegativeStockMap.size > 0 && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-start sm:items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong>
+                    Cảnh báo đỏ đơn hàng có mặt hàng bị âm kho (đến ngày {formatDate(negativeStockCutoffYmd)}):
+                  </strong>{' '}
+                  Phát hiện <strong>{orderNegativeStockMap.size}</strong> đơn hàng có mặt hàng đang âm tồn kho (
+                  <strong>{negativeStockProductCount}</strong> mã hàng bị âm kho). Vui lòng kiểm tra lại phiếu nhập kho hoặc số lượng xuất bán.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilterNegativeStockOrder((prev) => !prev)}
+                className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                {filterNegativeStockOrder ? 'Xem toàn bộ đơn hàng' : 'Lọc chỉ xem đơn âm kho'}
+              </button>
+            </div>
+          )}
+
           {/* PRICE VARIANCE ALERT BANNER */}
           {settings.enableSalePriceVarianceAlert && orderPriceVarianceMap.size > 0 && (
             <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
@@ -2629,6 +2679,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                         ? orderPriceVarianceMap.get(order.id)
                         : undefined;
                       const hasPriceVariance = Boolean(priceVarianceSummary);
+                      const negativeStockSummary = orderNegativeStockMap.get(order.id);
+                      const hasNegativeStock = Boolean(negativeStockSummary);
 
                       return (
                         <tr
@@ -2638,8 +2690,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                               ? 'bg-yellow-50/90 hover:bg-yellow-100/80 border-l-4 border-l-yellow-500'
                               : isCancelled
                               ? 'bg-slate-50/80 opacity-75 hover:bg-slate-100/80 border-l-4 border-l-rose-400'
-                              : isDuplicateOrderCode
-                              ? 'bg-rose-50/60 hover:bg-rose-100/60 border-l-4 border-l-rose-600'
+                              : isDuplicateOrderCode || hasNegativeStock
+                              ? 'bg-rose-50/70 hover:bg-rose-100/70 border-l-4 border-l-rose-600'
                               : isOrderRedFlagged
                               ? 'bg-rose-50/50 hover:bg-rose-50/80 border-l-4 border-l-rose-500'
                               : hasPriceVariance
@@ -2733,6 +2785,15 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                   Báo đỏ
                                 </span>
                               )}
+                              {hasNegativeStock && negativeStockSummary && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-rose-600 text-white shadow-2xs"
+                                  title={`Cảnh báo đỏ: Đơn hàng có mặt hàng bị âm kho đến ${formatDate(negativeStockSummary.cutoffDate)}:\n${negativeStockSummary.summaryLines.join('\n')}`}
+                                >
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  Âm kho ({negativeStockSummary.negativeProductCount} món)
+                                </span>
+                              )}
                               {hasPriceVariance && priceVarianceSummary && (
                                 <span
                                   className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-amber-100 text-amber-900 border border-amber-300"
@@ -2769,6 +2830,27 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                                 ))}
                                 {uncatalogedItemCodes.length > 3 && (
                                   <span>+{uncatalogedItemCodes.length - 3}</span>
+                                )}
+                              </div>
+                            )}
+                            {hasNegativeStock && negativeStockSummary && (
+                              <div
+                                className="mt-0.5 text-[10px] text-rose-700 font-bold flex items-center gap-1 flex-wrap"
+                                title={negativeStockSummary.summaryLines.join('\n')}
+                              >
+                                <AlertTriangle className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                                <span>Âm kho hiện tại:</span>
+                                {negativeStockSummary.negativeProducts.slice(0, 3).map((neg, nIdx) => (
+                                  <span
+                                    key={nIdx}
+                                    className="font-mono bg-rose-100 text-rose-800 px-1 py-0.2 rounded border border-rose-300"
+                                    title={neg.summaryText}
+                                  >
+                                    {neg.productCode} ({neg.formattedInStock})
+                                  </span>
+                                ))}
+                                {negativeStockSummary.negativeProducts.length > 3 && (
+                                  <span>+{negativeStockSummary.negativeProducts.length - 3}</span>
                                 )}
                               </div>
                             )}
@@ -3510,6 +3592,9 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       {isDetailModalOpen && viewingOrder && (
         <OrderDetailModal
           order={viewingOrder}
+          allOrders={uniqueOrders}
+          products={products}
+          purchases={purchases}
           settings={settings}
           currentUser={currentUser}
           isOpen={isDetailModalOpen}

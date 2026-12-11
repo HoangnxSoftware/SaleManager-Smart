@@ -1,10 +1,14 @@
-import React from 'react';
-import { Order, AppSettings, AppUser } from '../../types';
+import React, { useMemo } from 'react';
+import { Order, AppSettings, AppUser, Product, PurchaseBill } from '../../types';
 import { formatCurrency, formatDate, formatPaymentMethod, formatQuantity, getQuantityDecimals } from '../../utils/formatters';
-import { X, Printer, Copy, Edit, FileText, CheckCircle, Clock, Truck, AlertCircle, Ban, RotateCcw, Lock } from 'lucide-react';
+import { evaluateOrdersNegativeStock } from '../../services/negativeStockService';
+import { X, Printer, Copy, Edit, FileText, CheckCircle, Clock, Truck, AlertCircle, Ban, RotateCcw, Lock, AlertTriangle } from 'lucide-react';
 
 interface OrderDetailModalProps {
   order: Order | null;
+  allOrders?: Order[];
+  products?: Product[];
+  purchases?: PurchaseBill[];
   settings: AppSettings;
   currentUser?: AppUser;
   isOpen: boolean;
@@ -18,6 +22,9 @@ interface OrderDetailModalProps {
 
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   order,
+  allOrders = [],
+  products = [],
+  purchases = [],
   settings,
   currentUser,
   isOpen,
@@ -28,6 +35,21 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   onToggleCancel,
   onToggleUndeliverable,
 }) => {
+  const negativeStockSummary = useMemo(() => {
+    if (!isOpen || !order) return undefined;
+    if (order.deliveryStatus === 'cancelled' || order.deliveryStatus === 'undeliverable') {
+      return undefined;
+    }
+    const ordersToEvaluate = allOrders.length > 0 ? allOrders : [order];
+    const { orderMap } = evaluateOrdersNegativeStock(
+      ordersToEvaluate,
+      products,
+      purchases,
+      settings
+    );
+    return orderMap.get(order.id);
+  }, [isOpen, order, allOrders, products, purchases, settings]);
+
   if (!isOpen || !order) return null;
 
   const isAdmin = !currentUser || currentUser.role === 'admin';
@@ -143,6 +165,31 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           </div>
         )}
 
+        {/* Negative Stock Red Alert Banner */}
+        {negativeStockSummary && (
+          <div className="bg-rose-50 border-b border-rose-300 px-4 py-2.5 text-rose-900 text-xs sm:text-sm flex items-start gap-2 shrink-0">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                CẢNH BÁO ĐỎ ÂM KHO (đến ngày {formatDate(negativeStockSummary.cutoffDate)}): Đơn hàng có{' '}
+                {negativeStockSummary.negativeProductCount} mặt hàng đang âm tồn kho hiện tại.
+              </div>
+              <div className="text-xs text-rose-800 flex flex-wrap gap-1.5">
+                {negativeStockSummary.negativeProducts.map((neg, nIdx) => (
+                  <span
+                    key={nIdx}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 border border-rose-300 font-semibold"
+                    title={neg.summaryText}
+                  >
+                    <span className="font-mono font-bold">{neg.productCode}</span>
+                    <span>({neg.formattedInStock}{neg.saleUnit ? ` ${neg.saleUnit}` : ''})</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Content */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-6">
           {/* Customer & Order Cards */}
@@ -217,24 +264,51 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {order.items.map((item, idx) => (
-                    <tr key={item.id} className="hover:bg-slate-50/70">
-                      <td className="p-2.5 text-center text-slate-500 font-medium whitespace-nowrap">{idx + 1}</td>
-                      <td className="p-2.5 font-mono font-medium text-slate-700 whitespace-nowrap">{item.productCode}</td>
-                      <td className="p-2.5 font-semibold text-slate-900">{item.productName}</td>
-                      <td className="p-2.5 text-center text-slate-600 whitespace-nowrap">{item.saleUnit}</td>
-                      <td className="p-2.5 text-right font-bold text-slate-900 whitespace-nowrap">{formatQuantity(item.quantity, quantityDecimals)}</td>
-                      <td className="p-2.5 text-right font-semibold text-blue-700 whitespace-nowrap">{formatCurrency(item.postTaxPrice)}</td>
-                      <td className="p-2.5 text-right text-slate-700 whitespace-nowrap">{formatCurrency(item.preTaxPrice)}</td>
-                      <td className="p-2.5 text-right font-medium text-slate-800 whitespace-nowrap">{formatCurrency(item.subtotal)}</td>
-                      <td className="p-2.5 text-center text-slate-700 whitespace-nowrap">{item.vatRate}%</td>
-                      <td className="p-2.5 text-right text-slate-700 whitespace-nowrap">{formatCurrency(item.vatAmount)}</td>
-                      <td className="p-2.5 text-right text-slate-600 whitespace-nowrap">
-                        {item.itemDiscount > 0 ? formatCurrency(item.itemDiscount) : '0'}
-                      </td>
-                      <td className="p-2.5 text-right font-bold text-slate-900 whitespace-nowrap">{formatCurrency(item.totalAmount)}</td>
-                    </tr>
-                  ))}
+                  {order.items.map((item, idx) => {
+                    const itemNeg = negativeStockSummary?.itemResults.get(item.id || `idx_${idx}`);
+                    const isNeg = Boolean(itemNeg?.isNegativeStock);
+                    return (
+                      <tr
+                        key={item.id}
+                        className={
+                          isNeg
+                            ? 'bg-rose-50/75 hover:bg-rose-100/70 border-l-4 border-l-rose-600'
+                            : 'hover:bg-slate-50/70'
+                        }
+                      >
+                        <td className="p-2.5 text-center text-slate-500 font-medium whitespace-nowrap">{idx + 1}</td>
+                        <td className={`p-2.5 font-mono font-medium whitespace-nowrap ${isNeg ? 'text-rose-800 font-bold' : 'text-slate-700'}`}>
+                          {item.productCode}
+                        </td>
+                        <td className="p-2.5 font-semibold text-slate-900">
+                          <div>{item.productName}</div>
+                          {isNeg && itemNeg && (
+                            <span
+                              className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold shadow-2xs"
+                              title={itemNeg.summaryText}
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              Âm kho hiện tại: {itemNeg.formattedInStock}
+                              {item.saleUnit ? ` ${item.saleUnit}` : ''}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center text-slate-600 whitespace-nowrap">{item.saleUnit}</td>
+                        <td className={`p-2.5 text-right font-bold whitespace-nowrap ${isNeg ? 'text-rose-700' : 'text-slate-900'}`}>
+                          {formatQuantity(item.quantity, quantityDecimals)}
+                        </td>
+                        <td className="p-2.5 text-right font-semibold text-blue-700 whitespace-nowrap">{formatCurrency(item.postTaxPrice)}</td>
+                        <td className="p-2.5 text-right text-slate-700 whitespace-nowrap">{formatCurrency(item.preTaxPrice)}</td>
+                        <td className="p-2.5 text-right font-medium text-slate-800 whitespace-nowrap">{formatCurrency(item.subtotal)}</td>
+                        <td className="p-2.5 text-center text-slate-700 whitespace-nowrap">{item.vatRate}%</td>
+                        <td className="p-2.5 text-right text-slate-700 whitespace-nowrap">{formatCurrency(item.vatAmount)}</td>
+                        <td className="p-2.5 text-right text-slate-600 whitespace-nowrap">
+                          {item.itemDiscount > 0 ? formatCurrency(item.itemDiscount) : '0'}
+                        </td>
+                        <td className="p-2.5 text-right font-bold text-slate-900 whitespace-nowrap">{formatCurrency(item.totalAmount)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

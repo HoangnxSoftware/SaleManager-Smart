@@ -8,6 +8,7 @@ import {
   getNormalizedPriceVarianceConfig,
   OrderPriceVarianceSummary,
 } from '../../services/priceVarianceService';
+import { evaluateOrdersNegativeStock } from '../../services/negativeStockService';
 import { ColumnVisibilityMenu, ColumnOption } from '../Common/ColumnVisibilityMenu';
 import {
   Search,
@@ -109,6 +110,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [filterDuplicateCode, setFilterDuplicateCode] = useState(false);
   const [filterPriceVariance, setFilterPriceVariance] = useState(false);
+  const [filterNegativeStock, setFilterNegativeStock] = useState(false);
 
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(() => {
     try {
@@ -194,6 +196,26 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
       setFilterPriceVariance(false);
     }
   }, [settings?.enableSalePriceVarianceAlert, orderPriceVarianceMap.size]);
+
+  const negativeStockEvaluation = useMemo(() => {
+    return evaluateOrdersNegativeStock(orders, products, purchases, settings);
+  }, [orders, products, purchases, settings]);
+
+  const orderNegativeStockMap = negativeStockEvaluation.orderMap;
+  const negativeStockCutoffYmd = negativeStockEvaluation.cutoffYmd;
+  const negativeStockFlaggedItemCount = useMemo(() => {
+    let total = 0;
+    orderNegativeStockMap.forEach((summary) => {
+      total += summary.flaggedItemCount;
+    });
+    return total;
+  }, [orderNegativeStockMap]);
+
+  useEffect(() => {
+    if (orderNegativeStockMap.size === 0) {
+      setFilterNegativeStock(false);
+    }
+  }, [orderNegativeStockMap.size]);
 
   const handleSort = (field: 'orderDate' | 'orderCode') => {
     if (sortField === field) {
@@ -324,11 +346,18 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
           })
         : afterDupFilter;
 
+    const afterNegativeStockFilter = filterNegativeStock
+      ? afterPriceVarFilter.filter((r) => {
+          const itemKey = r.item.id || `idx_${r.itemIndex}`;
+          return Boolean(orderNegativeStockMap.get(r.order.id)?.itemResults.get(itemKey)?.isNegativeStock);
+        })
+      : afterPriceVarFilter;
+
     // Apply search query
-    if (!searchTerm.trim()) return afterPriceVarFilter;
+    if (!searchTerm.trim()) return afterNegativeStockFilter;
     const q = searchTerm.toLowerCase();
 
-    return afterPriceVarFilter.filter((r) => {
+    return afterNegativeStockFilter.filter((r) => {
       const o = r.order;
       const it = r.item;
       const paymentLabel = formatPaymentMethod(o.paymentMethod).toLowerCase();
@@ -344,7 +373,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         it.productName.toLowerCase().includes(q)
       );
     });
-  }, [orders, startDate, endDate, searchTerm, sortField, sortDirection, filterDuplicateCode, duplicateOrderCodes, filterPriceVariance, settings?.enableSalePriceVarianceAlert, orderPriceVarianceMap]);
+  }, [orders, startDate, endDate, searchTerm, sortField, sortDirection, filterDuplicateCode, duplicateOrderCodes, filterPriceVariance, settings?.enableSalePriceVarianceAlert, orderPriceVarianceMap, filterNegativeStock, orderNegativeStockMap]);
 
   // Unique filtered orders in current date range (preserving current sort order)
   const filteredOrdersList = useMemo(() => {
@@ -866,6 +895,29 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
         </div>
       )}
 
+      {/* Negative Stock Red Alert Banner */}
+      {orderNegativeStockMap.size > 0 && (
+        <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>
+                Cảnh báo đỏ âm kho (đến ngày {formatDate(negativeStockCutoffYmd)}):
+              </strong>{' '}
+              Phát hiện <strong>{negativeStockFlaggedItemCount}</strong> dòng mặt hàng thuộc{' '}
+              <strong>{orderNegativeStockMap.size}</strong> đơn hàng có tồn kho hiện tại bị âm. Vui lòng kiểm tra lại số lượng xuất bán hoặc phiếu nhập kho.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterNegativeStock((prev) => !prev)}
+            className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            {filterNegativeStock ? 'Xem toàn bộ chi tiết' : 'Lọc chỉ xem dòng âm kho'}
+          </button>
+        </div>
+      )}
+
       {/* Price Variance Alert Banner */}
       {settings?.enableSalePriceVarianceAlert && orderPriceVarianceMap.size > 0 && (
         <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
@@ -1018,6 +1070,9 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                     ? orderPriceVarianceMap.get(order.id)?.itemResults.get(item.id || `idx_${itemIndex}`)
                     : undefined;
                   const hasItemPriceWarning = Boolean(itemVariance?.hasWarning);
+                  const orderNegSummary = orderNegativeStockMap.get(order.id);
+                  const itemNegInfo = orderNegSummary?.itemResults.get(item.id || `idx_${itemIndex}`);
+                  const hasItemNegativeStock = Boolean(itemNegInfo?.isNegativeStock);
 
                   return (
                     <tr
@@ -1027,8 +1082,8 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                           ? 'bg-yellow-50/90 hover:bg-yellow-100/80 border-l-4 border-l-yellow-500'
                           : isCancelled
                           ? 'bg-slate-50/80 opacity-75 border-l-4 border-l-rose-400 hover:bg-slate-100/80'
-                          : isDupOrderCode
-                          ? 'bg-rose-50/50 hover:bg-rose-100/50 border-l-4 border-l-rose-600'
+                          : isDupOrderCode || hasItemNegativeStock
+                          ? 'bg-rose-50/70 hover:bg-rose-100/70 border-l-4 border-l-rose-600'
                           : hasItemPriceWarning
                           ? 'bg-amber-50/75 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
                           : isFirstRow
@@ -1053,7 +1108,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                                   ? 'line-through text-yellow-800 hover:text-yellow-950'
                                   : isCancelled
                                   ? 'line-through text-slate-500 hover:text-slate-700'
-                                  : isDupOrderCode
+                                  : isDupOrderCode || Boolean(orderNegSummary)
                                   ? 'text-rose-700 hover:text-rose-900'
                                   : 'hover:text-blue-900'
                               }`}
@@ -1068,6 +1123,15 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                               >
                                 <AlertTriangle className="w-3 h-3 shrink-0" />
                                 Trùng mã đơn
+                              </span>
+                            )}
+                            {orderNegSummary && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold shadow-2xs"
+                                title={`Cảnh báo đỏ: Đơn hàng có mặt hàng bị âm kho đến ${formatDate(orderNegSummary.cutoffDate)}:\n${orderNegSummary.summaryLines.join('\n')}`}
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                Âm kho ({orderNegSummary.negativeProductCount} món)
                               </span>
                             )}
                             {isUndeliverable && (
@@ -1182,15 +1246,27 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
                       {isColVisible('productName') && (
                         <td className="p-3 font-medium text-slate-900">
                           <div>{item.productName}</div>
-                          {hasItemPriceWarning && itemVariance && (
-                            <span
-                              className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[10px]"
-                              title={itemVariance.summaryText}
-                            >
-                              <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-                              Cảnh báo giá (±{itemVariance.maxAbsDiffPercent.toFixed(1)}%)
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1">
+                            {hasItemNegativeStock && itemNegInfo && (
+                              <span
+                                className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold text-[10px] shadow-2xs"
+                                title={itemNegInfo.summaryText}
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                Âm kho hiện tại: {itemNegInfo.formattedInStock}
+                                {item.saleUnit ? ` ${item.saleUnit}` : ''}
+                              </span>
+                            )}
+                            {hasItemPriceWarning && itemVariance && (
+                              <span
+                                className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[10px]"
+                                title={itemVariance.summaryText}
+                              >
+                                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                Cảnh báo giá (±{itemVariance.maxAbsDiffPercent.toFixed(1)}%)
+                              </span>
+                            )}
+                          </div>
                         </td>
                       )}
 
@@ -1205,7 +1281,7 @@ export const OrderDetailsTab: React.FC<OrderDetailsTabProps> = ({
 
                       {/* 10. Số lượng */}
                       {isColVisible('quantity') && (
-                        <td className="p-3 text-right font-bold text-slate-900">
+                        <td className={`p-3 text-right font-bold ${hasItemNegativeStock ? 'text-rose-700' : 'text-slate-900'}`}>
                           {formatQuantity(item.quantity, quantityDecimals)}
                         </td>
                       )}
