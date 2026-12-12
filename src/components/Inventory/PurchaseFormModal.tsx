@@ -36,6 +36,7 @@ interface VnNumberInputProps {
   min?: number;
   placeholder?: string;
   title?: string;
+  blankWhenZero?: boolean;
 }
 
 const VnNumberInput: React.FC<VnNumberInputProps> = ({
@@ -46,15 +47,19 @@ const VnNumberInput: React.FC<VnNumberInputProps> = ({
   min = 0,
   placeholder,
   title,
+  blankWhenZero = false,
 }) => {
+  const formatDisplay = (val: number) =>
+    blankWhenZero && val === 0 ? '' : formatVietnameseNumber(val, decimals);
+
   const [isFocused, setIsFocused] = useState(false);
-  const [text, setText] = useState(() => formatVietnameseNumber(value, decimals));
+  const [text, setText] = useState(() => formatDisplay(value));
 
   useEffect(() => {
     if (!isFocused) {
-      setText(formatVietnameseNumber(value, decimals));
+      setText(formatDisplay(value));
     }
-  }, [value, decimals, isFocused]);
+  }, [value, decimals, isFocused, blankWhenZero]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
@@ -69,17 +74,22 @@ const VnNumberInput: React.FC<VnNumberInputProps> = ({
     const clamped = min !== undefined ? Math.max(min, parsed) : parsed;
     const finalVal = roundQuantity(clamped, decimals);
     onChange(finalVal);
-    setText(formatVietnameseNumber(finalVal, decimals));
+    setText(formatDisplay(finalVal));
   };
 
   return (
     <input
       type="text"
       inputMode="decimal"
-      value={isFocused ? text : formatVietnameseNumber(value, decimals)}
+      value={isFocused ? text : formatDisplay(value)}
       onFocus={(e) => {
         setIsFocused(true);
-        e.target.select();
+        if (blankWhenZero && value === 0) {
+          setText('');
+        } else {
+          setText(formatVietnameseNumber(value, decimals));
+          e.target.select();
+        }
       }}
       onChange={handleChange}
       onBlur={handleBlur}
@@ -299,13 +309,13 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Add product to bill
+  // Add product to bill (leave quantity & amount empty for user entry)
   const handleAddItem = (prod: Product) => {
-    const qty = 10;
-    const initialAmount = 1000000;
+    const qty = 0;
+    const initialAmount = 0;
     const vat = prod.vatRate ?? 10;
-    const unitPrice = initialAmount / qty;
-    const vatAmount = (initialAmount * vat) / 100;
+    const unitPrice = 0;
+    const vatAmount = 0;
 
     const newItem: PurchaseItem = {
       id: `pi-${Date.now()}-${Math.random()}`,
@@ -317,7 +327,7 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
       amount: initialAmount,
       vatRate: vat,
       vatAmount,
-      totalAmount: initialAmount + vatAmount,
+      totalAmount: 0,
     };
 
     setItems([...items, newItem]);
@@ -932,7 +942,9 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
                               onChange={(val) => handleUpdateItem(idx, 'quantity', val)}
                               decimals={quantityDecimals}
                               min={0}
-                              className="w-24 px-2 py-1 text-right font-bold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
+                              blankWhenZero
+                              placeholder="Nhập SL"
+                              className="w-24 px-2 py-1 text-right font-bold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs placeholder:font-sans placeholder:font-normal placeholder:text-slate-400"
                             />
                           </td>
                           <td className="p-2 align-top">
@@ -941,7 +953,9 @@ export const PurchaseFormModal: React.FC<PurchaseFormModalProps> = ({
                               onChange={(val) => handleUpdateItem(idx, 'amount', val)}
                               decimals={2}
                               min={0}
-                              className="w-36 px-2 py-1 text-right font-semibold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs"
+                              blankWhenZero
+                              placeholder="Nhập thành tiền"
+                              className="w-36 px-2 py-1 text-right font-semibold text-slate-900 border border-slate-300 rounded focus:ring-1 focus:ring-teal-500 font-mono text-xs placeholder:font-sans placeholder:font-normal placeholder:text-slate-400"
                             />
                           </td>
                           <td className="p-2 text-right bg-amber-50/50 font-mono font-bold text-amber-900 align-top pt-2.5">
