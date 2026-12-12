@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Supplier } from '../../types';
 import { X, Building2, Save, AlertTriangle, ArrowRight } from 'lucide-react';
+import { useConfirm } from '../../context/ConfirmContext';
+
+const normalizeTaxCode = (val?: string) => (val || '').replace(/\s+/g, '').toUpperCase();
 
 interface SupplierModalProps {
   isOpen: boolean;
@@ -19,6 +22,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
   existingCount = 0,
   existingSuppliers = [],
 }) => {
+  const confirm = useConfirm();
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
@@ -66,6 +70,15 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
     }
   }, [initialSupplier, existingCount, isOpen]);
 
+  // Real-time duplicate MST check
+  const duplicateTaxSuppliers = useMemo(() => {
+    const normTax = normalizeTaxCode(taxCode);
+    if (!normTax) return [];
+    return existingSuppliers.filter(
+      (s) => s.id !== targetSupplierId && normalizeTaxCode(s.taxCode) === normTax
+    );
+  }, [taxCode, existingSuppliers, targetSupplierId]);
+
   // Check code uniqueness when code input changes
   const handleCodeChange = (newCode: string) => {
     setCode(newCode);
@@ -98,21 +111,25 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
     const trimmedCode = code.trim().toUpperCase() || `NCC${Date.now().toString().slice(-4)}`;
 
-    // If duplicate detected and not already switched
+    // If duplicate code detected and not already switched
     const existing = existingSuppliers.find(
       (s) => s.code.trim().toUpperCase() === trimmedCode && s.id !== targetSupplierId
     );
 
     if (existing) {
-      const confirmSwitch = window.confirm(
-        `Mã đơn vị cung cấp "${trimmedCode}" đã tồn tại trong hệ thống (Tên: ${existing.name}).\nBạn có muốn cập nhật thông tin cho đơn vị cung cấp này không?`
-      );
+      const confirmSwitch = await confirm({
+        title: 'Trùng mã đơn vị cung cấp',
+        message: `Mã đơn vị cung cấp "${trimmedCode}" đã tồn tại trong hệ thống (Tên: ${existing.name}).\nBạn có muốn chuyển sang cập nhật thông tin cho đơn vị cung cấp này không?`,
+        confirmText: 'Chuyển sang cập nhật',
+        cancelText: 'Quay lại',
+        type: 'warning',
+      });
       if (confirmSwitch) {
         handleSwitchToEditExisting(existing);
         return;
@@ -120,9 +137,35 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       return;
     }
 
+    // Warn if duplicate MST is detected
+    if (duplicateTaxSuppliers.length > 0) {
+      const summaryLines = duplicateTaxSuppliers
+        .slice(0, 3)
+        .map((s) => `• ${s.code} - ${s.name} (MST: ${s.taxCode})`)
+        .join('\n');
+      const moreLine =
+        duplicateTaxSuppliers.length > 3
+          ? `\n...và ${duplicateTaxSuppliers.length - 3} đơn vị cung cấp khác.`
+          : '';
+      const proceedSave = await confirm({
+        title: 'Phát hiện trùng Mã số thuế (MST)',
+        message: `Đã có đơn vị cung cấp trùng Mã số thuế trong danh sách:\n${summaryLines}${moreLine}\n\nBạn có chắc chắn vẫn muốn lưu đơn vị cung cấp này không?`,
+        confirmText: 'Vẫn lưu thông tin',
+        cancelText: 'Quay lại kiểm tra',
+        type: 'warning',
+      });
+      if (!proceedSave) {
+        return;
+      }
+    }
+
     // Default Name in Supplier list is UPPERCASE per user requirement
     const upperName = name.trim().toUpperCase();
     const upperShortName = shortName.trim() ? shortName.trim().toUpperCase() : upperName;
+
+    const matchedTarget = targetSupplierId
+      ? existingSuppliers.find((s) => s.id === targetSupplierId)
+      : undefined;
 
     const savedSupplier: Supplier = {
       id: targetSupplierId || `sup-${Date.now()}`,
@@ -135,7 +178,10 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       phone: phone.trim(),
       address: address.trim(),
       notes: notes.trim(),
-      createdAt: initialSupplier ? initialSupplier.createdAt : new Date().toISOString().slice(0, 10),
+      createdAt:
+        matchedTarget?.createdAt ||
+        initialSupplier?.createdAt ||
+        new Date().toISOString().slice(0, 10),
     };
 
     onSave(savedSupplier);
@@ -219,10 +265,73 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
                 value={taxCode}
                 onChange={(e) => setTaxCode(e.target.value)}
                 placeholder="MST doanh nghiệp"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono focus:ring-2 focus:ring-teal-500"
+                className={`w-full px-3 py-2 border rounded-xl text-sm font-mono focus:ring-2 ${
+                  duplicateTaxSuppliers.length > 0
+                    ? 'border-amber-500 bg-amber-50/70 text-amber-950 focus:ring-amber-500'
+                    : 'border-slate-300 focus:ring-teal-500'
+                }`}
               />
             </div>
           </div>
+
+          {/* Duplicate MST Alert with Matched Supplier Details */}
+          {duplicateTaxSuppliers.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 space-y-2.5 text-xs text-amber-950 shadow-2xs">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="font-bold text-amber-900 leading-snug">
+                  Cảnh báo trùng: Đã có thông tin đơn vị cung cấp trùng Mã số thuế (MST) trong danh sách!
+                </div>
+              </div>
+              <div className="space-y-2">
+                {duplicateTaxSuppliers.map((dup) => (
+                  <div
+                    key={dup.id}
+                    className="bg-white border border-amber-200 rounded-lg p-2.5 flex flex-col gap-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[11px]">
+                          {dup.code}
+                        </span>
+                        <span className="font-bold text-slate-900 break-words">
+                          {dup.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchToEditExisting(dup)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shrink-0 cursor-pointer transition-colors text-[11px]"
+                      >
+                        <span>Chuyển sang Cập nhật thông tin</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-700 pt-1 border-t border-slate-100">
+                      {dup.shortName && dup.shortName !== dup.name && (
+                        <div>
+                          <span className="text-slate-500">Tên gợi nhớ:</span>{' '}
+                          <span className="font-semibold text-slate-800">{dup.shortName}</span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-slate-500">MST:</span>{' '}
+                        <span className="font-mono font-semibold text-slate-800">{dup.taxCode || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">SĐT:</span>{' '}
+                        <span className="font-semibold text-slate-800">{dup.phone || '—'}</span>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-500">Địa chỉ:</span>{' '}
+                        <span className="text-slate-800">{dup.address || '—'}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">

@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Customer, CustomerType } from '../../types';
-import { X, User, Building, Save, AlertTriangle, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { X, User, Building, Save, AlertTriangle, ArrowRight } from 'lucide-react';
+import { useConfirm } from '../../context/ConfirmContext';
+
+const normalizeTaxOrId = (val?: string) => (val || '').replace(/\s+/g, '').toUpperCase();
 
 interface CustomerModalProps {
   isOpen: boolean;
@@ -19,6 +22,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   existingCustomersCount = 0,
   existingCustomers = [],
 }) => {
+  const confirm = useConfirm();
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
@@ -73,6 +77,58 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     }
   }, [initialCustomer, existingCustomersCount, isOpen]);
 
+  // Real-time duplicate check for MST (taxCode) and CCCD (idCard)
+  const duplicateTaxOrIdInfo = useMemo(() => {
+    const normTax = normalizeTaxOrId(taxCode);
+    const normIdCard = type === 'personal' ? normalizeTaxOrId(idCard) : '';
+
+    if (!normTax && !normIdCard) {
+      return {
+        matches: [] as Array<{ customer: Customer; reasons: string[] }>,
+        hasTaxMatch: false,
+        hasIdCardMatch: false,
+      };
+    }
+
+    const matches: Array<{ customer: Customer; reasons: string[] }> = [];
+    let hasTaxMatch = false;
+    let hasIdCardMatch = false;
+
+    existingCustomers.forEach((c) => {
+      if (c.id === targetCustomerId) return;
+      const cTax = normalizeTaxOrId(c.taxCode);
+      const cId = normalizeTaxOrId(c.idCard);
+      const reasons: string[] = [];
+
+      const exactTaxMatch = Boolean(normTax && cTax && cTax === normTax);
+      const exactIdMatch = Boolean(normIdCard && cId && cId === normIdCard);
+      const crossTaxMatchesExistingId = Boolean(!exactTaxMatch && normTax && cId && cId === normTax);
+      const crossIdMatchesExistingTax = Boolean(!exactIdMatch && normIdCard && cTax && cTax === normIdCard);
+
+      if (exactTaxMatch) {
+        reasons.push('Trùng Mã số thuế (MST)');
+        hasTaxMatch = true;
+      } else if (crossTaxMatchesExistingId) {
+        reasons.push('MST đang nhập trùng Số CCCD của khách hàng này');
+        hasTaxMatch = true;
+      }
+
+      if (exactIdMatch) {
+        reasons.push('Trùng Số căn cước công dân (CCCD)');
+        hasIdCardMatch = true;
+      } else if (crossIdMatchesExistingTax) {
+        reasons.push('Số CCCD đang nhập trùng MST của khách hàng này');
+        hasIdCardMatch = true;
+      }
+
+      if (reasons.length > 0) {
+        matches.push({ customer: c, reasons });
+      }
+    });
+
+    return { matches, hasTaxMatch, hasIdCardMatch };
+  }, [taxCode, idCard, type, existingCustomers, targetCustomerId]);
+
   // Check code uniqueness when code input changes
   const handleCodeChange = (newCode: string) => {
     setCode(newCode);
@@ -119,21 +175,25 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
     const trimmedCode = code.trim().toUpperCase() || `KH${Date.now().toString().slice(-4)}`;
 
-    // If duplicate detected and not already confirmed/switched
+    // If duplicate code detected and not already confirmed/switched
     const existing = existingCustomers.find(
       (c) => c.code.trim().toUpperCase() === trimmedCode && c.id !== targetCustomerId
     );
 
     if (existing) {
-      const confirmSwitch = window.confirm(
-        `Mã khách hàng "${trimmedCode}" đã tồn tại trong hệ thống (Tên: ${existing.name}).\nBạn có muốn cập nhật thông tin cho khách hàng này không?`
-      );
+      const confirmSwitch = await confirm({
+        title: 'Trùng mã khách hàng',
+        message: `Mã khách hàng "${trimmedCode}" đã tồn tại trong hệ thống (Tên: ${existing.name}).\nBạn có muốn chuyển sang cập nhật thông tin cho khách hàng này không?`,
+        confirmText: 'Chuyển sang cập nhật',
+        cancelText: 'Quay lại',
+        type: 'warning',
+      });
       if (confirmSwitch) {
         handleSwitchToEditExisting(existing);
         return;
@@ -141,9 +201,38 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       return;
     }
 
+    // Warn if duplicate MST or CCCD is detected
+    if (duplicateTaxOrIdInfo.matches.length > 0) {
+      const summaryLines = duplicateTaxOrIdInfo.matches
+        .slice(0, 3)
+        .map(
+          ({ customer, reasons }) =>
+            `• ${customer.code} - ${customer.name} (${reasons.join(', ')})`
+        )
+        .join('\n');
+      const moreLine =
+        duplicateTaxOrIdInfo.matches.length > 3
+          ? `\n...và ${duplicateTaxOrIdInfo.matches.length - 3} khách hàng khác.`
+          : '';
+      const proceedSave = await confirm({
+        title: 'Phát hiện trùng Mã số thuế / Số CCCD',
+        message: `Đã có thông tin khách hàng trùng MST hoặc CCCD trong danh sách:\n${summaryLines}${moreLine}\n\nBạn có chắc chắn vẫn muốn lưu khách hàng này không?`,
+        confirmText: 'Vẫn lưu thông tin',
+        cancelText: 'Quay lại kiểm tra',
+        type: 'warning',
+      });
+      if (!proceedSave) {
+        return;
+      }
+    }
+
     // Default Name in Customer list is UPPERCASE per user requirement
     const upperName = name.trim().toUpperCase();
     const upperShortName = shortName.trim() ? shortName.trim().toUpperCase() : upperName;
+
+    const matchedTarget = targetCustomerId
+      ? existingCustomers.find((c) => c.id === targetCustomerId)
+      : undefined;
 
     const savedCustomer: Customer = {
       id: targetCustomerId || `cust-${Date.now()}`,
@@ -158,7 +247,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       type,
       idCard: type === 'personal' ? idCard.trim() : '',
       notes: notes.trim(),
-      createdAt: initialCustomer ? initialCustomer.createdAt : new Date().toISOString().slice(0, 10),
+      createdAt:
+        matchedTarget?.createdAt ||
+        initialCustomer?.createdAt ||
+        new Date().toISOString().slice(0, 10),
     };
 
     onSave(savedCustomer);
@@ -286,6 +378,126 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Mã số thuế (MST)
+              </label>
+              <input
+                type="text"
+                value={taxCode}
+                onChange={(e) => handleTaxCodeChange(e.target.value)}
+                placeholder="Mã số thuế doanh nghiệp hoặc cá nhân"
+                className={`w-full px-3 py-2 border rounded-xl text-sm focus:ring-2 font-mono ${
+                  duplicateTaxOrIdInfo.hasTaxMatch
+                    ? 'border-amber-500 bg-amber-50/70 text-amber-950 focus:ring-amber-500'
+                    : 'border-slate-300 focus:ring-blue-500'
+                }`}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Số căn cước công dân (CCCD)
+              </label>
+              <input
+                type="text"
+                value={idCard}
+                onChange={(e) => setIdCard(e.target.value)}
+                placeholder="Số CCCD 12 số"
+                disabled={type === 'organization'}
+                className={`w-full px-3 py-2 border rounded-xl text-sm focus:ring-2 font-mono ${
+                  type === 'organization'
+                    ? 'border-slate-300 bg-slate-100 text-slate-400'
+                    : duplicateTaxOrIdInfo.hasIdCardMatch
+                    ? 'border-amber-500 bg-amber-50/70 text-amber-950 focus:ring-amber-500'
+                    : 'border-slate-300 focus:ring-blue-500'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Duplicate MST / CCCD Warning with Matched Customer Details */}
+          {duplicateTaxOrIdInfo.matches.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 space-y-2.5 text-xs text-amber-950 shadow-2xs">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="font-bold text-amber-900 leading-snug">
+                  Cảnh báo trùng: Đã có thông tin khách hàng trùng{' '}
+                  {duplicateTaxOrIdInfo.hasTaxMatch && duplicateTaxOrIdInfo.hasIdCardMatch
+                    ? 'Mã số thuế (MST) / Số căn cước công dân (CCCD)'
+                    : duplicateTaxOrIdInfo.hasTaxMatch
+                    ? 'Mã số thuế (MST)'
+                    : 'Số căn cước công dân (CCCD)'}{' '}
+                  trong danh sách!
+                </div>
+              </div>
+              <div className="space-y-2">
+                {duplicateTaxOrIdInfo.matches.map(({ customer: dup, reasons }) => (
+                  <div
+                    key={dup.id}
+                    className="bg-white border border-amber-200 rounded-lg p-2.5 flex flex-col gap-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[11px]">
+                          {dup.code}
+                        </span>
+                        <span className="font-bold text-slate-900 break-words">
+                          {dup.name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold text-[10px]">
+                          {dup.type === 'organization' ? 'Tổ chức' : 'Cá nhân'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchToEditExisting(dup)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shrink-0 cursor-pointer transition-colors text-[11px]"
+                      >
+                        <span>Chuyển sang Cập nhật thông tin</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {reasons.map((reason, rIdx) => (
+                        <span
+                          key={rIdx}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold text-[10px]"
+                        >
+                          {reason}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-700 pt-1 border-t border-slate-100">
+                      {dup.shortName && dup.shortName !== dup.name && (
+                        <div>
+                          <span className="text-slate-500">Tên gợi nhớ:</span>{' '}
+                          <span className="font-semibold text-slate-800">{dup.shortName}</span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-slate-500">MST:</span>{' '}
+                        <span className="font-mono font-semibold text-slate-800">{dup.taxCode || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">CCCD:</span>{' '}
+                        <span className="font-mono font-semibold text-slate-800">{dup.idCard || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">SĐT:</span>{' '}
+                        <span className="font-semibold text-slate-800">{dup.phone || '—'}</span>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-500">Địa chỉ:</span>{' '}
+                        <span className="text-slate-800">{dup.address || '—'}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Tên gợi nhớ (Mặc định viết hoa)
               </label>
               <input
@@ -333,36 +545,6 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                 onChange={(e) => setReconciliationName(e.target.value)}
                 placeholder="Tên đối chiếu công nợ / sổ sách"
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Mã số thuế (MST)
-              </label>
-              <input
-                type="text"
-                value={taxCode}
-                onChange={(e) => handleTaxCodeChange(e.target.value)}
-                placeholder="Mã số thuế doanh nghiệp hoặc cá nhân"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Số căn cước công dân (CCCD)
-              </label>
-              <input
-                type="text"
-                value={idCard}
-                onChange={(e) => setIdCard(e.target.value)}
-                placeholder="Số CCCD 12 số"
-                disabled={type === 'organization'}
-                className={`w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 font-mono ${
-                  type === 'organization' ? 'bg-slate-100 text-slate-400' : ''
-                }`}
               />
             </div>
           </div>
