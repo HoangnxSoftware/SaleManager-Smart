@@ -415,7 +415,7 @@ export function downloadPurchaseTemplate() {
 
   const ws = XLSX.utils.json_to_sheet(sample);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Mau_Nhap_Kho');
+  XLSX.utils.book_append_sheet(wb, ws, PURCHASE_IMPORT_SHEET_NAME);
   downloadWorkbook(wb, 'Mau_Nhap_Kho.xlsx');
 }
 
@@ -652,6 +652,7 @@ export const EXCEL_IMPORT_ACCEPT = '.xlsx, .xls, .xlsb';
 
 export const CUSTOMER_IMPORT_SHEET_NAME = 'SMS_DS_KhacHang';
 export const PRODUCT_IMPORT_SHEET_NAME = 'SMS_DS_HangHoa';
+export const PURCHASE_IMPORT_SHEET_NAME = 'Up_PhieuNhapKho';
 
 export type ParseExcelSheetResult =
   | { found: true; sheetName: string; rows: any[] }
