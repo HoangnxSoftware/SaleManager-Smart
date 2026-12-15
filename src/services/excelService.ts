@@ -650,7 +650,7 @@ export function downloadSupplierDebtTemplate() {
 
 export const EXCEL_IMPORT_ACCEPT = '.xlsx, .xls, .xlsb';
 
-export const CUSTOMER_IMPORT_SHEET_NAME = 'SMS_DS_KhacHang';
+export const CUSTOMER_IMPORT_SHEET_NAME = 'SMS_DS_KhachHang';
 export const PRODUCT_IMPORT_SHEET_NAME = 'SMS_DS_HangHoa';
 export const PURCHASE_IMPORT_SHEET_NAME = 'Up_PhieuNhapKho';
 
