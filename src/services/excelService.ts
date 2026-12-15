@@ -479,7 +479,7 @@ export function downloadCustomerTemplate() {
 
   const ws = XLSX.utils.json_to_sheet(sample);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Mau_Khach_Hang');
+  XLSX.utils.book_append_sheet(wb, ws, CUSTOMER_IMPORT_SHEET_NAME);
   downloadWorkbook(wb, 'Mau_Nhap_Khach_Hang.xlsx');
 }
 
@@ -578,7 +578,7 @@ export function downloadProductTemplate() {
 
   const ws = XLSX.utils.json_to_sheet(sample);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Mau_SanPham');
+  XLSX.utils.book_append_sheet(wb, ws, PRODUCT_IMPORT_SHEET_NAME);
   downloadWorkbook(wb, 'Mau_Nhap_San_Pham.xlsx');
 }
 
@@ -650,8 +650,15 @@ export function downloadSupplierDebtTemplate() {
 
 export const EXCEL_IMPORT_ACCEPT = '.xlsx, .xls, .xlsb';
 
+export const CUSTOMER_IMPORT_SHEET_NAME = 'SMS_DS_KhacHang';
+export const PRODUCT_IMPORT_SHEET_NAME = 'SMS_DS_HangHoa';
+
+export type ParseExcelSheetResult =
+  | { found: true; sheetName: string; rows: any[] }
+  | { found: false; targetSheetName: string; availableSheets: string[] };
+
 /**
- * Parses Excel file (.xlsx, .xls, .xlsb) into JSON rows
+ * Parses Excel file (.xlsx, .xls, .xlsb) into JSON rows (first sheet)
  */
 export async function parseExcelFile(file: File): Promise<any[]> {
   const data = await file.arrayBuffer();
@@ -661,6 +668,48 @@ export async function parseExcelFile(file: File): Promise<any[]> {
   const worksheet = workbook.Sheets[firstSheetName];
   if (!worksheet) return [];
   return XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+}
+
+/**
+ * Parses a specific named sheet from an Excel file (.xlsx, .xls, .xlsb).
+ * Returns { found: false } when no matching sheet exists.
+ */
+export async function parseExcelSheetByName(
+  file: File,
+  targetSheetName: string
+): Promise<ParseExcelSheetResult> {
+  const data = await file.arrayBuffer();
+  const workbook = XLSX.read(data, { type: 'array' });
+  const sheetNames = workbook.SheetNames || [];
+  const normalizedTarget = targetSheetName.trim().toLowerCase();
+
+  const matchedSheetName =
+    sheetNames.find((name) => name === targetSheetName) ??
+    sheetNames.find((name) => name.trim().toLowerCase() === normalizedTarget);
+
+  if (!matchedSheetName) {
+    return {
+      found: false,
+      targetSheetName,
+      availableSheets: sheetNames,
+    };
+  }
+
+  const worksheet = workbook.Sheets[matchedSheetName];
+  if (!worksheet) {
+    return {
+      found: false,
+      targetSheetName,
+      availableSheets: sheetNames,
+    };
+  }
+
+  const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+  return {
+    found: true,
+    sheetName: matchedSheetName,
+    rows,
+  };
 }
 
 /**

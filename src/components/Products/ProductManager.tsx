@@ -4,7 +4,8 @@ import { formatNumber, formatCurrency, formatQuantity, getQuantityDecimals } fro
 import {
   exportProductsToExcel,
   downloadProductTemplate,
-  parseExcelFile,
+  parseExcelSheetByName,
+  PRODUCT_IMPORT_SHEET_NAME,
   EXCEL_IMPORT_ACCEPT,
 } from '../../services/excelService';
 import { calculateCurrentInventory } from '../../services/fifo';
@@ -406,9 +407,32 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
     if (!file) return;
 
     try {
-      const rows = await parseExcelFile(file);
+      const sheetResult = await parseExcelSheetByName(file, PRODUCT_IMPORT_SHEET_NAME);
+      if (!sheetResult.found) {
+        const availableText =
+          sheetResult.availableSheets.length > 0
+            ? `\n\nCác Sheet hiện có trong file: ${sheetResult.availableSheets.join(', ')}`
+            : '\n\nFile Excel không có Sheet dữ liệu nào.';
+        await confirm({
+          title: 'Không tìm được Sheet dữ liệu Sản phẩm',
+          message: `Không tìm được Sheet có tên "${PRODUCT_IMPORT_SHEET_NAME}" trong file "${file.name}".${availableText}\n\nVui lòng kiểm tra lại tên Sheet trước khi tải lên.`,
+          confirmText: 'Đã hiểu',
+          cancelText: 'Đóng',
+          type: 'warning',
+        });
+        e.target.value = '';
+        return;
+      }
+
+      const rows = sheetResult.rows;
       if (!rows || rows.length === 0) {
-        alert('File Excel rỗng.');
+        await confirm({
+          title: 'Sheet dữ liệu trống',
+          message: `Sheet "${sheetResult.sheetName}" trong file "${file.name}" không có dòng dữ liệu nào.`,
+          confirmText: 'Đã hiểu',
+          cancelText: 'Đóng',
+          type: 'warning',
+        });
         e.target.value = '';
         return;
       }
@@ -561,7 +585,13 @@ export const ProductManager: React.FC<ProductManagerProps> = ({
       setProductImportModalOpen(true);
       e.target.value = '';
     } catch (err: any) {
-      alert(`Lỗi đọc file Excel: ${err.message}`);
+      await confirm({
+        title: 'Lỗi đọc file Excel',
+        message: `Không thể đọc file Excel: ${err?.message || 'Định dạng không hợp lệ'}`,
+        confirmText: 'Đã hiểu',
+        cancelText: 'Đóng',
+        type: 'danger',
+      });
       e.target.value = '';
     }
   };

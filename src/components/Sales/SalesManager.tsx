@@ -6,6 +6,8 @@ import {
   exportOrderDetailsToExcel,
   downloadOrderTemplate,
   parseExcelFile,
+  parseExcelSheetByName,
+  CUSTOMER_IMPORT_SHEET_NAME,
   normalizeExcelDateToYMD,
   exportCustomersToExcel,
   downloadCustomerTemplate,
@@ -505,9 +507,32 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
     if (!file) return;
 
     try {
-      const rows = await parseExcelFile(file);
+      const sheetResult = await parseExcelSheetByName(file, CUSTOMER_IMPORT_SHEET_NAME);
+      if (!sheetResult.found) {
+        const availableText =
+          sheetResult.availableSheets.length > 0
+            ? `\n\nCác Sheet hiện có trong file: ${sheetResult.availableSheets.join(', ')}`
+            : '\n\nFile Excel không có Sheet dữ liệu nào.';
+        await confirm({
+          title: 'Không tìm được Sheet dữ liệu Khách hàng',
+          message: `Không tìm được Sheet có tên "${CUSTOMER_IMPORT_SHEET_NAME}" trong file "${file.name}".${availableText}\n\nVui lòng kiểm tra lại tên Sheet trước khi tải lên.`,
+          confirmText: 'Đã hiểu',
+          cancelText: 'Đóng',
+          type: 'warning',
+        });
+        e.target.value = '';
+        return;
+      }
+
+      const rows = sheetResult.rows;
       if (!rows || rows.length === 0) {
-        alert('File Excel rỗng.');
+        await confirm({
+          title: 'Sheet dữ liệu trống',
+          message: `Sheet "${sheetResult.sheetName}" trong file "${file.name}" không có dòng dữ liệu nào.`,
+          confirmText: 'Đã hiểu',
+          cancelText: 'Đóng',
+          type: 'warning',
+        });
         e.target.value = '';
         return;
       }
@@ -640,7 +665,13 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       setCustomerImportModalOpen(true);
       e.target.value = '';
     } catch (err: any) {
-      alert(`Lỗi đọc file Excel: ${err.message}`);
+      await confirm({
+        title: 'Lỗi đọc file Excel',
+        message: `Không thể đọc file Excel: ${err?.message || 'Định dạng không hợp lệ'}`,
+        confirmText: 'Đã hiểu',
+        cancelText: 'Đóng',
+        type: 'danger',
+      });
       e.target.value = '';
     }
   };
