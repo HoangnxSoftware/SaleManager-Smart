@@ -444,16 +444,19 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   const filteredCustomers = useMemo(() => {
     let list = customers;
     if (customerSearch.trim()) {
-      const q = customerSearch.toLowerCase();
+      const q = customerSearch.trim().toLowerCase();
+      const qNoSpace = q.replace(/\s+/g, '');
       list = list.filter(
         (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.shortName.toLowerCase().includes(q) ||
-          c.code.toLowerCase().includes(q) ||
+          (c.name || '').toLowerCase().includes(q) ||
+          (c.shortName || '').toLowerCase().includes(q) ||
+          (c.code || '').toLowerCase().includes(q) ||
           (c.softwareCode && c.softwareCode.toLowerCase().includes(q)) ||
           (c.reconciliationName && c.reconciliationName.toLowerCase().includes(q)) ||
-          c.taxCode.toLowerCase().includes(q) ||
-          c.phone.toLowerCase().includes(q)
+          (c.taxCode || '').toLowerCase().includes(q) ||
+          (c.idCard || '').toLowerCase().includes(q) ||
+          (qNoSpace !== '' && (c.idCard || '').replace(/\s+/g, '').toLowerCase().includes(qNoSpace)) ||
+          (c.phone || '').toLowerCase().includes(q)
       );
     }
 
@@ -3236,10 +3239,10 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             }
           >
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative w-full sm:w-72">
+              <div className="relative w-full sm:w-80">
                 <input
                   type="text"
-                  placeholder="Tìm khách hàng (Tên, Mã, MST, SĐT)..."
+                  placeholder="Tìm khách hàng (Tên, Mã, MST, CCCD, SĐT)..."
                   value={customerSearch}
                   onChange={(e) => setCustomerSearch(e.target.value)}
                   className={
