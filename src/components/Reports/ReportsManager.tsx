@@ -39,6 +39,14 @@ interface ReportsManagerProps {
   onSaveOrder?: (order: Order) => void;
 }
 
+function getTodayYMD(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export const ReportsManager: React.FC<ReportsManagerProps> = ({
   data,
   currentUser,
@@ -48,8 +56,8 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   const isEnterprise = settings?.uiTheme === 'enterprise_minimal';
   const quantityDecimals = getQuantityDecimals(settings ?? data.settings);
   const [activeReport, setActiveReport] = useState<
-    'inventory' | 'inventoryDetail' | 'profit' | 'costDetails' | 'customerSales'
-  >('inventory');
+    'inventoryDetail' | 'inventory' | 'profit' | 'costDetails' | 'customerSales'
+  >('inventoryDetail');
 
   // Edit Order modal state from Xuat Nhap Kho report
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -65,13 +73,9 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
     }
   };
 
-  // Dates
-  const [startDate, setStartDate] = useState<string>(
-    new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
-  );
-  const [endDate, setEndDate] = useState<string>(
-    new Date().toISOString().slice(0, 10)
-  );
+  // Dates (default to today for all report tabs)
+  const [startDate, setStartDate] = useState<string>(() => getTodayYMD());
+  const [endDate, setEndDate] = useState<string>(() => getTodayYMD());
 
   // Profit filters
   const [profitOrderFilter, setProfitOrderFilter] = useState<string>('all');
@@ -443,18 +447,6 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setActiveReport('inventory')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
-                activeReport === 'inventory'
-                  ? 'bg-[#4F46E5] text-white border-2 border-[#4338CA] font-bold shadow-xs'
-                  : 'bg-indigo-50/70 hover:bg-indigo-100/80 text-indigo-800 border border-indigo-300 font-semibold'
-              }`}
-            >
-              <Layers className="w-4 h-4 shrink-0" />
-              <span>Báo cáo Xuất nhập kho</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveReport('inventoryDetail')}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
                 activeReport === 'inventoryDetail'
@@ -464,6 +456,18 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
             >
               <ClipboardList className="w-4 h-4 shrink-0" />
               <span>Chi tiết Xuất nhập kho</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveReport('inventory')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
+                activeReport === 'inventory'
+                  ? 'bg-[#4F46E5] text-white border-2 border-[#4338CA] font-bold shadow-xs'
+                  : 'bg-indigo-50/70 hover:bg-indigo-100/80 text-indigo-800 border border-indigo-300 font-semibold'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Báo cáo Xuất nhập kho</span>
             </button>
             <button
               type="button"
@@ -531,18 +535,6 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setActiveReport('inventory')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
-                activeReport === 'inventory'
-                  ? 'bg-[#4F46E5] text-white border-2 border-[#4338CA] font-bold shadow-xs'
-                  : 'bg-indigo-50/70 hover:bg-indigo-100/80 text-indigo-800 border border-indigo-300 font-semibold'
-              }`}
-            >
-              <Layers className="w-4 h-4 shrink-0" />
-              <span>Báo cáo Xuất nhập kho</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveReport('inventoryDetail')}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
                 activeReport === 'inventoryDetail'
@@ -552,6 +544,18 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
             >
               <ClipboardList className="w-4 h-4 shrink-0" />
               <span>Chi tiết Xuất nhập kho</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveReport('inventory')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer ${
+                activeReport === 'inventory'
+                  ? 'bg-[#4F46E5] text-white border-2 border-[#4338CA] font-bold shadow-xs'
+                  : 'bg-indigo-50/70 hover:bg-indigo-100/80 text-indigo-800 border border-indigo-300 font-semibold'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Báo cáo Xuất nhập kho</span>
             </button>
             <button
               type="button"

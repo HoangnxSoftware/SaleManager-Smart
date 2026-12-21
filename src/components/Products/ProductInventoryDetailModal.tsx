@@ -19,6 +19,8 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Layers,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 interface ProductInventoryDetailModalProps {
@@ -63,6 +65,7 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'import' | 'export'>('all');
+  const [isMaximized, setIsMaximized] = useState<boolean>(false);
 
   const applyPreset = (p: QuickPreset) => {
     setPreset(p);
@@ -307,11 +310,17 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-5"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs transition-all duration-150 ${
+        isMaximized ? 'p-0' : 'p-3 sm:p-5'
+      }`}
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden"
+        className={`bg-white shadow-2xl flex flex-col overflow-hidden transition-all duration-150 ${
+          isMaximized
+            ? 'w-full h-full max-w-none max-h-none rounded-none border-0'
+            : 'rounded-2xl border border-slate-200 w-full max-w-6xl max-h-[92vh]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -351,6 +360,25 @@ export const ProductInventoryDetailModal: React.FC<ProductInventoryDetailModalPr
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>Xuất Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMaximized((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+              title={isMaximized ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
+              aria-label={isMaximized ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
+            >
+              {isMaximized ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Thu nhỏ</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Phóng to</span>
+                </>
+              )}
             </button>
             <button
               type="button"
