@@ -435,6 +435,7 @@ export function exportCustomersToExcel(customers: Customer[]) {
     'Số điện thoại': c.phone || '',
     'Địa chỉ': c.address || '',
     'Loại KH': c.type === 'organization' ? 'Tổ chức' : 'Cá nhân',
+    'Là ĐVCC': c.isSupplier ? 'Có' : 'Không',
     'Ghi chú': c.notes || '',
   }));
 
@@ -460,6 +461,7 @@ export function downloadCustomerTemplate() {
       'Số điện thoại': '0243888999',
       'Địa chỉ': 'Tầng 12 Tòa Licogi 13, Thanh Xuân, Hà Nội',
       'Loại KH (Cá nhân/Tổ chức)': 'Tổ chức',
+      'Là ĐVCC (Có/Không)': 'Không',
       'Ghi chú': 'Khách hàng dự án lớn',
     },
     {
@@ -473,6 +475,7 @@ export function downloadCustomerTemplate() {
       'Số điện thoại': '0983112233',
       'Địa chỉ': '15 Duy Tân, Cầu Giấy, Hà Nội',
       'Loại KH (Cá nhân/Tổ chức)': 'Cá nhân',
+      'Là ĐVCC (Có/Không)': 'Không',
       'Ghi chú': 'Khách lẻ thường xuyên',
     },
   ];

@@ -771,9 +771,9 @@ export async function syncDataToGoogleSheets(
 
   // 2. Customers
   const customerRows: string[][] = [
-    ['Mã KH', 'Tên khách hàng', 'Tên gợi nhớ', 'Mã số thuế', 'Số điện thoại', 'Địa chỉ', 'Loại KH', 'Số CCCD', 'Ghi chú', 'Ngày tạo', 'Mã Phần Mềm', 'Tên Đối Chiếu'],
+    ['Mã KH', 'Tên khách hàng', 'Tên gợi nhớ', 'Mã số thuế', 'Số điện thoại', 'Địa chỉ', 'Loại KH', 'Số CCCD', 'Ghi chú', 'Ngày tạo', 'Mã Phần Mềm', 'Tên Đối Chiếu', 'Là ĐVCC'],
     ...data.customers.map(c => [
-      c.code, c.name, c.shortName, c.taxCode, c.phone, c.address, c.type, c.idCard, c.notes, c.createdAt, c.softwareCode || '', c.reconciliationName || ''
+      c.code, c.name, c.shortName, c.taxCode, c.phone, c.address, c.type, c.idCard, c.notes, c.createdAt, c.softwareCode || '', c.reconciliationName || '', c.isSupplier ? '1' : '0'
     ])
   ];
 
@@ -1496,6 +1496,8 @@ export async function loadDataFromGoogleSheets(
       if (!r || !r[0] || !String(r[0]).trim()) continue;
       const code = String(r[0]).trim();
       if (code === 'Mã KH') continue;
+      const rawIsSupplier = String(r[12] || '').trim().toLowerCase();
+      const isSupplier = ['1', 'true', 'có', 'co', 'yes', 'x'].includes(rawIsSupplier);
       parsedSheetCustomers.push({
         id: `cust-${code}`,
         code,
@@ -1508,6 +1510,7 @@ export async function loadDataFromGoogleSheets(
         address: String(r[5] || ''),
         type: (r[6] || 'corporate') as any,
         idCard: String(r[7] || ''),
+        isSupplier,
         notes: String(r[8] || ''),
         createdAt: String(r[9] || new Date().toISOString().slice(0, 10)),
       });

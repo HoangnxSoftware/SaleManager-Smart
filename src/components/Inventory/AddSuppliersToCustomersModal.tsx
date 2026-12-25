@@ -144,6 +144,7 @@ export const AddSuppliersToCustomersModal: React.FC<AddSuppliersToCustomersModal
         address: r.address.trim(),
         type: r.type,
         idCard: r.type === 'personal' ? r.idCard.trim() : '',
+        isSupplier: true,
         notes: r.notes.trim(),
         createdAt: targetExisting ? targetExisting.createdAt : today,
       };

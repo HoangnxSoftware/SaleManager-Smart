@@ -243,3 +243,113 @@ export function applyCustomerFieldsToSupplier(
 
   return next;
 }
+
+/**
+ * Finds the best existing Supplier matching a Customer (code+tax -> code -> tax).
+ */
+export function findMatchingSupplierForCustomer(
+  customer: Customer,
+  suppliers: Supplier[]
+): { supplier: Supplier | null; matchType: 'code_and_tax' | 'code' | 'tax' | 'none' } {
+  const custCode = normUpper(customer.code);
+  const custTax = normUpper(customer.taxCode);
+
+  if (custCode && custTax) {
+    const bothMatch = suppliers.find(
+      (s) => normUpper(s.code) === custCode && normUpper(s.taxCode) === custTax
+    );
+    if (bothMatch) return { supplier: bothMatch, matchType: 'code_and_tax' };
+  }
+
+  if (custCode) {
+    const codeMatch = suppliers.find((s) => normUpper(s.code) === custCode);
+    if (codeMatch) return { supplier: codeMatch, matchType: 'code' };
+  }
+
+  if (custTax) {
+    const taxMatch = suppliers.find((s) => normUpper(s.taxCode) === custTax);
+    if (taxMatch) return { supplier: taxMatch, matchType: 'tax' };
+  }
+
+  return { supplier: null, matchType: 'none' };
+}
+
+/**
+ * Synchronizes one or more Customers flagged with isSupplier === true into the Suppliers list.
+ * Matches existing suppliers by code/taxCode to update them in place, or appends new supplier records.
+ * Unchecking isSupplier does NOT delete existing supplier records to preserve purchase history.
+ */
+export function syncCustomersIntoSuppliers(
+  customersToCheck: Customer[],
+  existingSuppliers: Supplier[]
+): { suppliers: Supplier[]; addedCount: number; updatedCount: number } {
+  const flagged = customersToCheck.filter((c) => Boolean(c.isSupplier));
+  if (flagged.length === 0) {
+    return { suppliers: existingSuppliers, addedCount: 0, updatedCount: 0 };
+  }
+
+  const nextSuppliers = existingSuppliers.map((s) => ({ ...s }));
+  const today = new Date().toISOString().slice(0, 10);
+  const ts = Date.now();
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  flagged.forEach((customer, idx) => {
+    const upperCode = normUpper(customer.code) || `NCC-${ts}-${idx}`;
+    const upperName = normText(customer.name).toUpperCase() || upperCode;
+    const upperShort = normText(customer.shortName || customer.name).toUpperCase() || upperName;
+    const { supplier: matched } = findMatchingSupplierForCustomer(customer, nextSuppliers);
+
+    if (matched) {
+      const mIdx = nextSuppliers.findIndex((s) => s.id === matched.id);
+      if (mIdx !== -1) {
+        const updated: Supplier = {
+          ...nextSuppliers[mIdx],
+          name: upperName,
+          shortName: upperShort,
+          softwareCode: normText(customer.softwareCode),
+          reconciliationName: normText(customer.reconciliationName),
+          taxCode: normText(customer.taxCode),
+          phone: normText(customer.phone),
+          address: normText(customer.address),
+          notes: normText(customer.notes),
+        };
+        const changed =
+          updated.name !== matched.name ||
+          updated.shortName !== matched.shortName ||
+          (updated.softwareCode || '') !== (matched.softwareCode || '') ||
+          (updated.reconciliationName || '') !== (matched.reconciliationName || '') ||
+          updated.taxCode !== matched.taxCode ||
+          updated.phone !== matched.phone ||
+          updated.address !== matched.address ||
+          updated.notes !== matched.notes;
+        if (changed) {
+          nextSuppliers[mIdx] = updated;
+          updatedCount += 1;
+        }
+      }
+    } else {
+      nextSuppliers.push({
+        id: `sup-from-cust-${customer.id}-${ts}-${idx}`,
+        code: upperCode,
+        name: upperName,
+        shortName: upperShort,
+        softwareCode: normText(customer.softwareCode),
+        reconciliationName: normText(customer.reconciliationName),
+        taxCode: normText(customer.taxCode),
+        phone: normText(customer.phone),
+        address: normText(customer.address),
+        notes: normText(customer.notes),
+        createdAt: today,
+      });
+      addedCount += 1;
+    }
+  });
+
+  return {
+    suppliers: addedCount > 0 || updatedCount > 0 ? nextSuppliers : existingSuppliers,
+    addedCount,
+    updatedCount,
+  };
+}
+

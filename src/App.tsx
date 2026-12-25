@@ -50,6 +50,7 @@ import { MobileNav } from './components/Navigation/MobileNav';
 import { SalesManager } from './components/Sales/SalesManager';
 import { OrderFormModal } from './components/Sales/OrderFormModal';
 import { InventoryManager } from './components/Inventory/InventoryManager';
+import { PartnersManager } from './components/Partners/PartnersManager';
 import { ProductManager } from './components/Products/ProductManager';
 import { DebtManager } from './components/Debts/DebtManager';
 import { ReportsManager } from './components/Reports/ReportsManager';
@@ -81,6 +82,7 @@ import {
   checkDeviceConflict,
 } from './services/deviceService';
 import { createAuditLogEntry, appendAuditLog } from './services/auditLogService';
+import { syncCustomersIntoSuppliers } from './services/supplierCustomerSyncService';
 
 export default function App() {
   // Database connection state: remember previous file / database id
@@ -1046,11 +1048,16 @@ export default function App() {
     const isExisting = data.customers.some((c) => c.id === customer.id);
     setData((prev) => {
       const exists = prev.customers.some((c) => c.id === customer.id);
+      const nextCustomers = exists
+        ? prev.customers.map((c) => (c.id === customer.id ? customer : c))
+        : [...prev.customers, customer];
+      const { suppliers: nextSuppliers } = customer.isSupplier
+        ? syncCustomersIntoSuppliers([customer], prev.suppliers)
+        : { suppliers: prev.suppliers };
       return {
         ...prev,
-        customers: exists
-          ? prev.customers.map((c) => (c.id === customer.id ? customer : c))
-          : [...prev.customers, customer],
+        customers: nextCustomers,
+        suppliers: nextSuppliers,
       };
     });
 
@@ -1058,7 +1065,7 @@ export default function App() {
       isExisting ? 'update' : 'create',
       'customer',
       customer.name,
-      `${isExisting ? 'Cập nhật' : 'Thêm'} khách hàng: ${customer.name} (Mã: ${customer.code}, MST: ${customer.taxCode || '—'})`,
+      `${isExisting ? 'Cập nhật' : 'Thêm'} khách hàng: ${customer.name} (Mã: ${customer.code}, MST: ${customer.taxCode || '—'})${customer.isSupplier ? ' [Đồng bộ sang NCC]' : ''}`,
       customer.id
     );
   };
@@ -1068,10 +1075,15 @@ export default function App() {
       const map = new Map<string, Customer>();
       prev.customers.forEach((c) => map.set(c.id, c));
       newOrUpdatedCustomers.forEach((c) => map.set(c.id, c));
+      const { suppliers: nextSuppliers } = syncCustomersIntoSuppliers(
+        newOrUpdatedCustomers,
+        prev.suppliers
+      );
 
       return {
         ...prev,
         customers: Array.from(map.values()),
+        suppliers: nextSuppliers,
       };
     });
 
@@ -2146,7 +2158,6 @@ export default function App() {
               onDeleteOrder={handleDeleteOrder}
               onBatchDeleteOrders={handleBatchDeleteOrders}
               onSaveCustomer={handleSaveCustomer}
-              onDeleteCustomer={handleDeleteCustomer}
               onBatchUpdateCustomers={handleBatchUpdateCustomers}
               onAddNewProduct={handleSaveProduct}
               onBatchUpdateProducts={handleBatchUpdateProducts}
@@ -2157,7 +2168,6 @@ export default function App() {
             <InventoryManager
               purchases={data.purchases}
               suppliers={data.suppliers}
-              customers={data.customers}
               products={data.products}
               currentUser={currentUser}
               settings={data.settings}
@@ -2166,13 +2176,25 @@ export default function App() {
               onBatchDeletePurchases={handleBatchDeletePurchases}
               onBatchUpdatePurchases={handleBatchUpdatePurchases}
               onSaveSupplier={handleSaveSupplier}
+              onBatchUpdateSuppliers={handleBatchUpdateSuppliers}
+              onAddNewProduct={handleSaveProduct}
+              onBatchUpdateProducts={handleBatchUpdateProducts}
+            />
+          )}
+
+          {currentTab === 'partners' && (
+            <PartnersManager
+              customers={data.customers}
+              suppliers={data.suppliers}
+              currentUser={currentUser}
+              settings={data.settings}
+              onSaveCustomer={handleSaveCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
+              onBatchUpdateCustomers={handleBatchUpdateCustomers}
+              onSaveSupplier={handleSaveSupplier}
               onDeleteSupplier={handleDeleteSupplier}
               onBatchDeleteSuppliers={handleBatchDeleteSuppliers}
               onBatchUpdateSuppliers={handleBatchUpdateSuppliers}
-              onSaveCustomer={handleSaveCustomer}
-              onBatchUpdateCustomers={handleBatchUpdateCustomers}
-              onAddNewProduct={handleSaveProduct}
-              onBatchUpdateProducts={handleBatchUpdateProducts}
             />
           )}
 

@@ -19,7 +19,8 @@ import {
   ChevronRight,
   ChevronDown,
   CheckSquare,
-  Square
+  Square,
+  Contact,
 } from 'lucide-react';
 import { ManualSyncBar } from '../Common/ManualSyncBar';
 
@@ -97,20 +98,26 @@ export const MobileNav: React.FC<MobileNavProps> = ({
       allowed: currentUser.role !== 'salesperson',
     },
     {
+      id: 'partners' as MainTab,
+      label: 'KH / NCC',
+      icon: Contact,
+      allowed: true,
+    },
+    {
       id: 'products' as MainTab,
       label: 'Sản phẩm',
       icon: Boxes,
       allowed: true,
     },
+  ];
+
+  const moreTabs = [
     {
       id: 'debts' as MainTab,
       label: 'Công nợ',
       icon: Wallet,
       allowed: currentUser.role !== 'salesperson',
     },
-  ];
-
-  const moreTabs = [
     {
       id: 'reports' as MainTab,
       label: 'Báo cáo',

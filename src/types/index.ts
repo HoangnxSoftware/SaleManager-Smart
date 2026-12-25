@@ -25,6 +25,7 @@ export interface Customer {
   address: string; // Địa chỉ
   type: CustomerType; // Cá nhân / Tổ chức
   idCard: string; // Số CCCD (mặc định lấy theo MST nếu là cá nhân)
+  isSupplier?: boolean; // Là Đơn Vị Cung Cấp (tự động đồng bộ sang Danh mục NCC khi tích chọn)
   notes: string; // Ghi chú
   createdAt: string;
 }

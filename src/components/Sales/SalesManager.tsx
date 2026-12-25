@@ -7,16 +7,12 @@ import {
   downloadOrderTemplate,
   parseExcelFile,
   parseExcelSheetByName,
-  CUSTOMER_IMPORT_SHEET_NAME,
   normalizeExcelDateToYMD,
-  exportCustomersToExcel,
-  downloadCustomerTemplate,
   EXCEL_IMPORT_ACCEPT,
 } from '../../services/excelService';
 import { OrderFormModal } from './OrderFormModal';
 import { OrderDetailModal } from './OrderDetailModal';
 import { RecalculatePricesModal } from './RecalculatePricesModal';
-import { CustomerModal } from './CustomerModal';
 import { OrderImportCheckModal } from './OrderImportCheckModal';
 import {
   matchProductCode,
@@ -44,7 +40,6 @@ import {
   getNormalizedPriceVarianceConfig,
 } from '../../services/priceVarianceService';
 import { evaluateOrdersNegativeStock } from '../../services/negativeStockService';
-import { CatalogExcelImportModal, CatalogImportCheckItem, CatalogImportFieldDiff } from '../Common/CatalogExcelImportModal';
 import { ErrorBoundary } from '../Common/ErrorBoundary';
 import { useConfirm } from '../../context/ConfirmContext';
 import {
@@ -59,7 +54,6 @@ import {
   Eye,
   Edit,
   Trash2,
-  Users,
   ShoppingCart,
   Calculator,
   Filter,
@@ -98,7 +92,6 @@ interface SalesManagerProps {
   onDeleteOrder: (orderId: string) => void;
   onBatchDeleteOrders?: (orderIds: string[]) => void;
   onSaveCustomer: (customer: Customer) => void;
-  onDeleteCustomer: (customerId: string) => void;
   onBatchUpdateCustomers?: (customers: Customer[]) => void;
   onAddNewProduct?: (product: Product) => void;
   onBatchUpdateProducts?: (products: Product[]) => void;
@@ -119,7 +112,6 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   onDeleteOrder,
   onBatchDeleteOrders,
   onSaveCustomer,
-  onDeleteCustomer,
   onBatchUpdateCustomers,
   onAddNewProduct,
   onBatchUpdateProducts,
@@ -129,7 +121,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   const isAdmin = currentUser.role === 'admin';
   const isSalesperson = currentUser.role === 'salesperson';
   const canEditOrder = (order: Order) => order.deliveryStatus !== 'completed' || isAdmin;
-  const [activeSubTab, setActiveSubTab] = useState<'orders' | 'order-details' | 'customers'>('orders');
+  const [activeSubTab, setActiveSubTab] = useState<'orders' | 'order-details'>('orders');
   const [openRowMenu, setOpenRowMenu] = useState<{
     orderId: string;
     top: number;
@@ -276,16 +268,9 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [ordersToPrint, setOrdersToPrint] = useState<Order[]>([]);
 
-  const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
-  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
-
-  const [customerSearch, setCustomerSearch] = useState('');
-  const [customerFilterDuplicateTax, setCustomerFilterDuplicateTax] = useState(false);
   const [filterDuplicateOrderCode, setFilterDuplicateOrderCode] = useState(false);
   const [filterPriceVarianceOrder, setFilterPriceVarianceOrder] = useState(false);
   const [filterNegativeStockOrder, setFilterNegativeStockOrder] = useState(false);
-  const [customerSortField, setCustomerSortField] = useState<'default' | 'code' | 'taxCode' | 'type'>('default');
-  const [customerSortDirection, setCustomerSortDirection] = useState<'asc' | 'desc'>('asc');
 
   // Filtered orders (strictly deduplicated so 1 rootCode/orderCode appears only once)
   const uniqueOrders = useMemo(() => deduplicateOrders(orders), [orders]);
@@ -419,282 +404,6 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
       return String(a.createdAt || '').localeCompare(String(b.createdAt || '')) * dir;
     });
   }, [uniqueOrders, searchTerm, statusFilter, startDate, endDate, salespersonFilter, filterDuplicateOrderCode, duplicateOrderCodes, filterPriceVarianceOrder, settings.enableSalePriceVarianceAlert, orderPriceVarianceMap, filterNegativeStockOrder, orderNegativeStockMap, customers, products, users, orderSortField, orderSortDirection]);
-
-  // Duplicate tax codes check for customers (REQUIREMENT: nếu trong danh mục có trùng mã số thuế thì bôi đỏ)
-  const duplicateTaxCodes = useMemo(() => {
-    const counts = new Map<string, number>();
-    customers.forEach((c) => {
-      const t = c.taxCode?.trim();
-      if (t) {
-        counts.set(t, (counts.get(t) || 0) + 1);
-      }
-    });
-    const dupes = new Set<string>();
-    counts.forEach((count, tax) => {
-      if (count > 1) dupes.add(tax);
-    });
-    return dupes;
-  }, [customers]);
-
-  const duplicateCustomerCount = useMemo(() => {
-    return customers.filter((c) => c.taxCode && duplicateTaxCodes.has(c.taxCode.trim())).length;
-  }, [customers, duplicateTaxCodes]);
-
-  // Filtered & sorted customers
-  const filteredCustomers = useMemo(() => {
-    let list = customers;
-    if (customerSearch.trim()) {
-      const q = customerSearch.trim().toLowerCase();
-      const qNoSpace = q.replace(/\s+/g, '');
-      list = list.filter(
-        (c) =>
-          (c.name || '').toLowerCase().includes(q) ||
-          (c.shortName || '').toLowerCase().includes(q) ||
-          (c.code || '').toLowerCase().includes(q) ||
-          (c.softwareCode && c.softwareCode.toLowerCase().includes(q)) ||
-          (c.reconciliationName && c.reconciliationName.toLowerCase().includes(q)) ||
-          (c.taxCode || '').toLowerCase().includes(q) ||
-          (c.idCard || '').toLowerCase().includes(q) ||
-          (qNoSpace !== '' && (c.idCard || '').replace(/\s+/g, '').toLowerCase().includes(qNoSpace)) ||
-          (c.phone || '').toLowerCase().includes(q)
-      );
-    }
-
-    if (customerFilterDuplicateTax) {
-      list = list.filter((c) => c.taxCode && duplicateTaxCodes.has(c.taxCode.trim()));
-    }
-
-    if (customerSortField !== 'default') {
-      list = [...list].sort((a, b) => {
-        let valA = '';
-        let valB = '';
-        if (customerSortField === 'code') {
-          valA = a.code || '';
-          valB = b.code || '';
-        } else if (customerSortField === 'taxCode') {
-          valA = a.taxCode || '';
-          valB = b.taxCode || '';
-        } else if (customerSortField === 'type') {
-          valA = a.type === 'organization' ? 'Tổ chức' : 'Cá nhân';
-          valB = b.type === 'organization' ? 'Tổ chức' : 'Cá nhân';
-        }
-
-        if (!valA && valB) return 1;
-        if (valA && !valB) return -1;
-        if (!valA && !valB) return 0;
-
-        const cmp = valA.localeCompare(valB, 'vi', { numeric: true, sensitivity: 'base' });
-        return customerSortDirection === 'asc' ? cmp : -cmp;
-      });
-    }
-
-    return list;
-  }, [customers, customerSearch, customerFilterDuplicateTax, duplicateTaxCodes, customerSortField, customerSortDirection]);
-
-  const handleCustomerSort = (field: 'code' | 'taxCode' | 'type') => {
-    if (customerSortField === field) {
-      setCustomerSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setCustomerSortField(field);
-      setCustomerSortDirection('asc');
-    }
-  };
-
-  // Customer Excel Import Check State
-  const [customerImportModalOpen, setCustomerImportModalOpen] = useState(false);
-  const [customerImportCheckItems, setCustomerImportCheckItems] = useState<CatalogImportCheckItem<Customer>[]>([]);
-  const [customerImportFileName, setCustomerImportFileName] = useState<string>('');
-
-  const handleCustomerExcelImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const sheetResult = await parseExcelSheetByName(file, CUSTOMER_IMPORT_SHEET_NAME);
-      if (!sheetResult.found) {
-        const availableText =
-          sheetResult.availableSheets.length > 0
-            ? `\n\nCác Sheet hiện có trong file: ${sheetResult.availableSheets.join(', ')}`
-            : '\n\nFile Excel không có Sheet dữ liệu nào.';
-        await confirm({
-          title: 'Không tìm được Sheet dữ liệu Khách hàng',
-          message: `Không tìm được Sheet có tên "${CUSTOMER_IMPORT_SHEET_NAME}" trong file "${file.name}".${availableText}\n\nVui lòng kiểm tra lại tên Sheet trước khi tải lên.`,
-          confirmText: 'Đã hiểu',
-          cancelText: 'Đóng',
-          type: 'warning',
-        });
-        e.target.value = '';
-        return;
-      }
-
-      const rows = sheetResult.rows;
-      if (!rows || rows.length === 0) {
-        await confirm({
-          title: 'Sheet dữ liệu trống',
-          message: `Sheet "${sheetResult.sheetName}" trong file "${file.name}" không có dòng dữ liệu nào.`,
-          confirmText: 'Đã hiểu',
-          cancelText: 'Đóng',
-          type: 'warning',
-        });
-        e.target.value = '';
-        return;
-      }
-
-      const pickExcelCol = (row: Record<string, any>, aliases: string[]): string => {
-        for (const alias of aliases) {
-          if (row[alias] !== undefined && row[alias] !== null) {
-            const val = String(row[alias]).trim();
-            if (val !== '') return val;
-          }
-        }
-        const normalizedAliasSet = new Set(aliases.map((a) => a.trim().toLowerCase()));
-        for (const key of Object.keys(row)) {
-          if (normalizedAliasSet.has(key.trim().toLowerCase()) && row[key] !== undefined && row[key] !== null) {
-            const val = String(row[key]).trim();
-            if (val !== '') return val;
-          }
-        }
-        return '';
-      };
-
-      const importedByCode = new Map<string, Customer>();
-      rows.forEach((r: any, idx: number) => {
-        const cCode = (
-          pickExcelCol(r, ['Mã KH', 'Mã khách hàng']) || `KH-IMP-${Date.now()}-${idx}`
-        ).toUpperCase();
-        const rawName = pickExcelCol(r, ['Tên khách hàng', 'Tên KH']) || 'KHÁCH HÀNG MỚI';
-        const cName = rawName.toUpperCase();
-        const rawShort = pickExcelCol(r, ['Tên gợi nhớ']) || cName;
-        const cShort = rawShort.toUpperCase();
-        const cSoftwareCode = pickExcelCol(r, ['Mã Phần Mềm', 'Mã phần mềm', 'Mã PM']);
-        const cReconciliationName = pickExcelCol(r, ['Tên Đối Chiếu', 'Tên đối chiếu']);
-        const cTax = pickExcelCol(r, ['Mã số thuế', 'MST']);
-        const cPhone = pickExcelCol(r, ['Số điện thoại', 'SĐT']);
-        const cAddr = pickExcelCol(r, ['Địa chỉ']);
-        const rawType = pickExcelCol(r, ['Loại KH', 'Loại KH (Cá nhân/Tổ chức)']).toLowerCase();
-        const cType = rawType.includes('tổ chức') ? 'organization' : 'personal';
-        const cIdCard = pickExcelCol(r, [
-          'Số CCCD',
-          'CCCD',
-          'Số căn cước công dân',
-          'Số căn cước công dân (CCCD)',
-          'CMND/CCCD',
-          'Số CMND/CCCD',
-        ]);
-        const cNotes = pickExcelCol(r, ['Ghi chú']);
-
-        importedByCode.set(cCode, {
-          id: `cust-imp-${Date.now()}-${idx}`,
-          code: cCode,
-          name: cName,
-          shortName: cShort,
-          softwareCode: cSoftwareCode,
-          reconciliationName: cReconciliationName,
-          taxCode: cTax,
-          phone: cPhone,
-          address: cAddr,
-          type: cType,
-          idCard: cIdCard,
-          notes: cNotes,
-          createdAt: new Date().toISOString().slice(0, 10),
-        });
-      });
-
-      const existingMap = new Map<string, Customer>();
-      customers.forEach((c) => existingMap.set(c.code.toUpperCase(), c));
-
-      const checkItems: CatalogImportCheckItem<Customer>[] = Array.from(importedByCode.values()).map((item) => {
-        const existing = existingMap.get(item.code.toUpperCase());
-        const previewFields = [
-          { label: 'Tên gợi nhớ', value: item.shortName || '' },
-          { label: 'MST', value: item.taxCode || '' },
-          { label: 'Số CCCD', value: item.idCard || '' },
-          { label: 'SĐT', value: item.phone || '' },
-          { label: 'Địa chỉ', value: item.address || '' },
-          { label: 'Loại KH', value: item.type === 'organization' ? 'Tổ chức' : 'Cá nhân' },
-          ...(item.softwareCode ? [{ label: 'Mã PM', value: item.softwareCode }] : []),
-          ...(item.reconciliationName ? [{ label: 'Tên ĐC', value: item.reconciliationName }] : []),
-        ];
-
-        if (!existing) {
-          return {
-            code: item.code,
-            name: item.name,
-            status: 'new',
-            diffs: [],
-            previewFields,
-            incomingItem: item,
-          };
-        }
-
-        const fieldPairs: Array<{ label: string; oldVal: string; newVal: string }> = [
-          { label: 'Tên khách hàng', oldVal: (existing.name || '').trim(), newVal: (item.name || '').trim() },
-          { label: 'Tên gợi nhớ', oldVal: (existing.shortName || '').trim(), newVal: (item.shortName || '').trim() },
-          { label: 'Mã phần mềm', oldVal: (existing.softwareCode || '').trim(), newVal: (item.softwareCode || '').trim() },
-          { label: 'Tên đối chiếu', oldVal: (existing.reconciliationName || '').trim(), newVal: (item.reconciliationName || '').trim() },
-          { label: 'MST', oldVal: (existing.taxCode || '').trim(), newVal: (item.taxCode || '').trim() },
-          { label: 'Số CCCD', oldVal: (existing.idCard || '').trim(), newVal: (item.idCard || '').trim() },
-          { label: 'SĐT', oldVal: (existing.phone || '').trim(), newVal: (item.phone || '').trim() },
-          { label: 'Địa chỉ', oldVal: (existing.address || '').trim(), newVal: (item.address || '').trim() },
-          {
-            label: 'Loại KH',
-            oldVal: existing.type === 'organization' ? 'Tổ chức' : 'Cá nhân',
-            newVal: item.type === 'organization' ? 'Tổ chức' : 'Cá nhân',
-          },
-          { label: 'Ghi chú', oldVal: (existing.notes || '').trim(), newVal: (item.notes || '').trim() },
-        ];
-
-        const diffs: CatalogImportFieldDiff[] = fieldPairs
-          .filter((fp) => fp.oldVal !== fp.newVal)
-          .map((fp) => ({ label: fp.label, oldValue: fp.oldVal, newValue: fp.newVal }));
-
-        return {
-          code: item.code,
-          name: item.name,
-          status: diffs.length > 0 ? 'changed' : 'unchanged',
-          diffs,
-          previewFields,
-          incomingItem: {
-            ...item,
-            id: existing.id,
-            createdAt: existing.createdAt,
-          },
-          existingId: existing.id,
-        };
-      });
-
-      setCustomerImportFileName(file.name);
-      setCustomerImportCheckItems(checkItems);
-      setCustomerImportModalOpen(true);
-      e.target.value = '';
-    } catch (err: any) {
-      await confirm({
-        title: 'Lỗi đọc file Excel',
-        message: `Không thể đọc file Excel: ${err?.message || 'Định dạng không hợp lệ'}`,
-        confirmText: 'Đã hiểu',
-        cancelText: 'Đóng',
-        type: 'danger',
-      });
-      e.target.value = '';
-    }
-  };
-
-  const handleConfirmCustomerImport = (selectedNew: Customer[], selectedUpdates: Customer[]) => {
-    const payload = [...selectedUpdates, ...selectedNew];
-    if (payload.length === 0) {
-      setCustomerImportModalOpen(false);
-      return;
-    }
-    if (onBatchUpdateCustomers) {
-      onBatchUpdateCustomers(payload);
-    } else {
-      payload.forEach(onSaveCustomer);
-    }
-    setCustomerImportModalOpen(false);
-    alert(
-      `Đã hoàn tất nhập danh mục khách hàng từ Excel: thêm mới ${selectedNew.length} mã, cập nhật ${selectedUpdates.length} mã!`
-    );
-  };
 
   // Toggle selection
   const handleToggleSelectAll = () => {
@@ -1569,19 +1278,6 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                   <Layers className="w-4 h-4 shrink-0" />
                   <span>Chi tiết đơn hàng</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveSubTab('customers')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
-                    activeSubTab === 'customers'
-                      ? 'bg-[#7C3AED] text-white border-2 border-[#6D28D9] font-bold shadow-xs'
-                      : 'bg-violet-50/70 hover:bg-violet-100/80 text-violet-800 border border-violet-300 font-semibold'
-                  }`}
-                >
-                  <Users className="w-4 h-4 shrink-0" />
-                  <span>Danh mục Khách hàng</span>
-                </button>
               </div>
 
               {activeSubTab === 'orders' && (
@@ -1988,7 +1684,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             </div>
           </div>
 
-          {/* Tabs: Đơn hàng vs Chi tiết đơn hàng vs Khách hàng */}
+          {/* Tabs: Đơn hàng vs Chi tiết đơn hàng */}
           <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs">
             <button
               type="button"
@@ -2014,19 +1710,6 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             >
               <Layers className="w-4 h-4 shrink-0" />
               <span>Chi tiết đơn hàng</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('customers')}
-              className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${
-                activeSubTab === 'customers'
-                  ? 'bg-[#7C3AED] text-white border-2 border-[#6D28D9] font-bold shadow-xs'
-                  : 'bg-violet-50/70 hover:bg-violet-100/80 text-violet-800 border border-violet-300 font-semibold'
-              }`}
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span>Danh mục Khách hàng</span>
             </button>
           </div>
         </>
@@ -3204,7 +2887,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             </div>
           </div>
         </div>
-      ) : activeSubTab === 'order-details' ? (
+      ) : (
         <OrderDetailsTab
           orders={uniqueOrders}
           products={products}
@@ -3227,377 +2910,6 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
             setEditingOrder(order);
             setIsOrderFormOpen(true);
           }}
-        />
-      ) : (
-        /* Customers Tab */
-        <div className="space-y-4">
-          <div
-            className={
-              isEnterprise
-                ? 'flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-xl border border-[#E2E8F0]'
-                : 'flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs'
-            }
-          >
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative w-full sm:w-80">
-                <input
-                  type="text"
-                  placeholder="Tìm khách hàng (Tên, Mã, MST, CCCD, SĐT)..."
-                  value={customerSearch}
-                  onChange={(e) => setCustomerSearch(e.target.value)}
-                  className={
-                    isEnterprise
-                      ? 'w-full pl-9 pr-4 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm focus:outline-hidden focus:border-[#0F172A]'
-                      : 'w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500'
-                  }
-                />
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              </div>
-
-              {/* Duplicate Tax Filter Toggle */}
-              <button
-                type="button"
-                onClick={() => setCustomerFilterDuplicateTax(!customerFilterDuplicateTax)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold transition-all cursor-pointer border ${
-                  isEnterprise ? 'rounded-lg' : 'rounded-xl font-bold'
-                } ${
-                  customerFilterDuplicateTax
-                    ? 'bg-rose-100 text-rose-800 border-rose-300 ring-2 ring-rose-400 shadow-xs'
-                    : duplicateTaxCodes.size > 0
-                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                    : 'bg-[#F8FAFC] hover:bg-[#F1F5F9] text-slate-600 border-[#E2E8F0]'
-                }`}
-                title="Lọc danh sách các khách hàng có mã số thuế bị trùng nhau"
-              >
-                <AlertTriangle className={`w-3.5 h-3.5 ${customerFilterDuplicateTax || duplicateTaxCodes.size > 0 ? 'text-rose-600' : 'text-slate-400'}`} />
-                <span>Lọc trùng MST</span>
-                {duplicateTaxCodes.size > 0 && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                    customerFilterDuplicateTax ? 'bg-rose-600 text-white' : 'bg-rose-200 text-rose-800'
-                  }`}>
-                    {duplicateCustomerCount} KH
-                  </span>
-                )}
-              </button>
-
-              {/* Sort selector */}
-              <div
-                className={`inline-flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-slate-700 ${
-                  isEnterprise ? 'rounded-lg' : 'rounded-xl'
-                }`}
-              >
-                <span className="text-slate-500 font-medium whitespace-nowrap">Sắp xếp:</span>
-                <select
-                  value={customerSortField}
-                  onChange={(e) => setCustomerSortField(e.target.value as any)}
-                  className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
-                >
-                  <option value="default">Mặc định</option>
-                  <option value="code">Mã khách hàng</option>
-                  <option value="taxCode">Mã số thuế</option>
-                  <option value="type">Loại khách hàng</option>
-                </select>
-                {customerSortField !== 'default' && (
-                  <button
-                    type="button"
-                    onClick={() => setCustomerSortDirection(d => d === 'asc' ? 'desc' : 'asc')}
-                    className="p-1 hover:bg-slate-200 rounded text-[#0F172A] font-bold cursor-pointer transition-colors"
-                    title={customerSortDirection === 'asc' ? 'Đang tăng dần (A-Z). Bấm chuyển giảm dần (Z-A)' : 'Đang giảm dần (Z-A). Bấm chuyển tăng dần (A-Z)'}
-                  >
-                    {customerSortDirection === 'asc' ? (
-                      <span className="inline-flex items-center gap-0.5 text-[11px]">↑ A-Z</span>
-                    ) : (
-                      <span className="inline-flex items-center gap-0.5 text-[11px]">↓ Z-A</span>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Download Excel Template */}
-              <button
-                type="button"
-                onClick={downloadCustomerTemplate}
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium text-xs transition-colors cursor-pointer ${
-                  isEnterprise
-                    ? 'rounded-lg bg-white hover:bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0]'
-                    : 'rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold'
-                }`}
-                title="Tải file mẫu Excel nhập danh mục khách hàng"
-              >
-                <Download className="w-3.5 h-3.5 text-slate-600" />
-                <span>Mẫu Excel</span>
-              </button>
-
-              {/* Export to Excel */}
-              <button
-                type="button"
-                onClick={() => exportCustomersToExcel(customers)}
-                className={`flex items-center gap-1.5 px-3 py-2 font-semibold text-xs transition-colors cursor-pointer ${
-                  isEnterprise
-                    ? 'rounded-lg bg-[#059669] hover:bg-[#047857] text-white'
-                    : 'rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
-                }`}
-                title="Xuất danh sách khách hàng ra Excel"
-              >
-                <FileSpreadsheet className={`w-3.5 h-3.5 ${isEnterprise ? 'text-white' : 'text-emerald-600'}`} />
-                <span>Xuất Excel</span>
-              </button>
-
-              {/* Import from Excel */}
-              <label
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium text-xs transition-colors cursor-pointer ${
-                  isEnterprise
-                    ? 'rounded-lg bg-white hover:bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0]'
-                    : 'rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold'
-                }`}
-              >
-                <Upload className={`w-3.5 h-3.5 ${isEnterprise ? 'text-[#64748B]' : 'text-indigo-600'}`} />
-                <span>Nhập Excel</span>
-                <input
-                  type="file"
-                  accept={EXCEL_IMPORT_ACCEPT}
-                  onChange={handleCustomerExcelImport}
-                  className="hidden"
-                />
-              </label>
-
-              {/* Add New Customer */}
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingCustomer(null);
-                  setIsCustomerModalOpen(true);
-                }}
-                className={`flex items-center gap-1.5 px-4 py-2 text-white font-semibold text-xs sm:text-sm cursor-pointer ${
-                  isEnterprise
-                    ? 'rounded-lg bg-[#0F172A] hover:bg-[#1E293B]'
-                    : 'rounded-xl bg-blue-600 hover:bg-blue-700 shadow-sm'
-                }`}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Thêm mới</span>
-              </button>
-            </div>
-          </div>
-
-          {/* DUPLICATE TAX CODE ALERT BANNER */}
-          {duplicateTaxCodes.size > 0 && (
-            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>
-                  <strong>Cảnh báo trùng mã số thuế:</strong> Phát hiện <strong>{duplicateTaxCodes.size}</strong> mã số thuế bị trùng giữa <strong>{duplicateCustomerCount}</strong> khách hàng trong danh mục (các mục được bôi đỏ nổi bật bên dưới).
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCustomerFilterDuplicateTax(!customerFilterDuplicateTax)}
-                className="shrink-0 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
-              >
-                {customerFilterDuplicateTax ? 'Xem toàn bộ khách hàng' : 'Lọc chỉ xem KH trùng MST'}
-              </button>
-            </div>
-          )}
-
-          <div
-            className={
-              isEnterprise
-                ? 'bg-white rounded-xl border border-[#E2E8F0] overflow-hidden'
-                : 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden'
-            }
-          >
-            <div className="overflow-x-auto overflow-y-auto max-h-[68vh] table-scrollbar">
-              <table className="w-full text-xs sm:text-sm text-left border-collapse">
-                <thead
-                  className={
-                    isEnterprise
-                      ? 'sticky top-0 z-20 bg-[#F8FAFC] text-[#475569] font-semibold text-xs border-b border-[#E2E8F0]'
-                      : 'sticky top-0 z-20 bg-slate-100 text-slate-700 uppercase font-bold text-[11px] sm:text-xs shadow-xs border-b border-slate-200'
-                  }
-                >
-                  <tr>
-                    <th className="p-3 w-10 text-left">STT</th>
-                    <th
-                      onClick={() => handleCustomerSort('code')}
-                      className="p-3 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group"
-                      title="Bấm để sắp xếp theo Mã khách hàng"
-                    >
-                      <div className="inline-flex items-center gap-1">
-                        <span>Mã KH</span>
-                        {customerSortField === 'code' ? (
-                          customerSortDirection === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
-                          ) : (
-                            <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
-                        )}
-                      </div>
-                    </th>
-                    <th className="p-3 text-left">Tên khách hàng</th>
-                    <th className="p-3 text-left">Tên gợi nhớ</th>
-                    <th className="p-3 text-left">Mã Phần Mềm</th>
-                    <th className="p-3 text-left">Tên Đối Chiếu</th>
-                    <th
-                      onClick={() => handleCustomerSort('taxCode')}
-                      className="p-3 text-left cursor-pointer select-none hover:bg-slate-200 transition-colors group"
-                      title="Bấm để sắp xếp theo Mã số thuế"
-                    >
-                      <div className="inline-flex items-center gap-1">
-                        <span>Mã số thuế</span>
-                        {customerSortField === 'taxCode' ? (
-                          customerSortDirection === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
-                          ) : (
-                            <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
-                        )}
-                      </div>
-                    </th>
-                    <th className="p-3 text-left">Số CCCD</th>
-                    <th className="p-3 text-left">Điện thoại</th>
-                    <th className="p-3 text-left">Địa chỉ</th>
-                    <th
-                      onClick={() => handleCustomerSort('type')}
-                      className="p-3 text-center cursor-pointer select-none hover:bg-slate-200 transition-colors group"
-                      title="Bấm để sắp xếp theo Loại khách hàng (Tổ chức / Cá nhân)"
-                    >
-                      <div className="inline-flex items-center justify-center gap-1">
-                        <span>Loại KH</span>
-                        {customerSortField === 'type' ? (
-                          customerSortDirection === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
-                          ) : (
-                            <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />
-                        )}
-                      </div>
-                    </th>
-                    <th className="p-3 text-left">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredCustomers.length === 0 ? (
-                    <tr>
-                      <td colSpan={12} className="p-10 text-center text-slate-500">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <Users className="w-8 h-8 text-slate-300" />
-                          <p className="font-semibold text-slate-600">
-                            {customerFilterDuplicateTax
-                              ? 'Không tìm thấy khách hàng nào trùng mã số thuế.'
-                              : 'Không tìm thấy khách hàng nào phù hợp.'}
-                          </p>
-                          {customerFilterDuplicateTax && (
-                            <button
-                              type="button"
-                              onClick={() => setCustomerFilterDuplicateTax(false)}
-                              className="text-xs text-blue-600 hover:text-blue-800 underline font-semibold mt-1 cursor-pointer"
-                            >
-                              Bỏ lọc trùng MST và hiển thị tất cả khách hàng
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredCustomers.map((cust, idx) => {
-                      const isDupTax = cust.taxCode && duplicateTaxCodes.has(cust.taxCode.trim());
-                      return (
-                        <tr
-                          key={cust.id}
-                          className={`transition-colors ${
-                            isDupTax
-                              ? 'bg-rose-50/70 hover:bg-rose-100/70 border-l-4 border-l-rose-500'
-                              : 'hover:bg-slate-50/70'
-                          }`}
-                        >
-                          <td className="p-3 text-center text-slate-400">{idx + 1}</td>
-                          <td className="p-3 font-mono font-bold text-blue-700">{cust.code}</td>
-                          <td className="p-3 font-semibold text-slate-900">{cust.name}</td>
-                          <td className="p-3 text-slate-600">{cust.shortName}</td>
-                          <td className="p-3 font-mono text-indigo-700">{cust.softwareCode || '—'}</td>
-                          <td className="p-3 text-slate-700">{cust.reconciliationName || '—'}</td>
-                          <td className="p-3">
-                            {isDupTax ? (
-                              <span className="inline-flex items-center gap-1 font-mono font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded border border-rose-300">
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                <span>{cust.taxCode}</span>
-                                <span className="text-[10px] text-rose-800 font-semibold">(Trùng MST)</span>
-                              </span>
-                            ) : (
-                              <span className="font-mono text-slate-700">{cust.taxCode || '—'}</span>
-                            )}
-                          </td>
-                          <td className="p-3 font-mono text-slate-700">{cust.idCard || '—'}</td>
-                          <td className="p-3 text-slate-700">{cust.phone || '—'}</td>
-                          <td className="p-3 text-slate-600">{cust.address || '—'}</td>
-                          <td className="p-3 text-center">
-                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              cust.type === 'organization' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'
-                            }`}>
-                              {cust.type === 'organization' ? 'Tổ chức' : 'Cá nhân'}
-                            </span>
-                          </td>
-                          <td className="p-3 text-center">
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingCustomer(cust);
-                                  setIsCustomerModalOpen(true);
-                                }}
-                                className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
-                                title="Sửa khách hàng"
-                              >
-                                <Edit className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const ok = await confirm({
-                                    title: 'Xác nhận xóa khách hàng',
-                                    message: `Bạn có chắc muốn xóa khách hàng "${cust.name}" (Mã: ${cust.code})?`,
-                                    confirmText: 'Xóa khách hàng',
-                                    type: 'danger',
-                                  });
-                                  if (ok) {
-                                    onDeleteCustomer(cust.id);
-                                  }
-                                }}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                                title="Xóa khách hàng"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Customer Excel Import Check Modal */}
-      {customerImportModalOpen && (
-        <CatalogExcelImportModal
-          isOpen={customerImportModalOpen}
-          entityTitle="Khách hàng"
-          fileName={customerImportFileName}
-          items={customerImportCheckItems}
-          onConfirm={handleConfirmCustomerImport}
-          onCancel={() => setCustomerImportModalOpen(false)}
         />
       )}
 
@@ -3714,18 +3026,6 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
           settings={settings}
           isOpen={isPrintModalOpen}
           onClose={() => setIsPrintModalOpen(false)}
-        />
-      )}
-
-      {/* Customer Modal */}
-      {isCustomerModalOpen && (
-        <CustomerModal
-          isOpen={isCustomerModalOpen}
-          onClose={() => setIsCustomerModalOpen(false)}
-          onSave={onSaveCustomer}
-          initialCustomer={editingCustomer}
-          existingCustomersCount={customers.length}
-          existingCustomers={customers}
         />
       )}
 

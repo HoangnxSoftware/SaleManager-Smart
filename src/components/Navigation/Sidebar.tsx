@@ -15,12 +15,14 @@ import {
   Square,
   ChevronDown,
   ChevronRight,
+  Contact,
 } from 'lucide-react';
 import { ManualSyncBar } from '../Common/ManualSyncBar';
 
 export type MainTab =
   | 'sales'
   | 'inventory'
+  | 'partners'
   | 'products'
   | 'debts'
   | 'reports'
@@ -30,6 +32,7 @@ export type MainTab =
 export const TAB_LABELS: Record<MainTab, string> = {
   sales: 'Bán hàng (Đầu ra)',
   inventory: 'Nhập hàng (Đầu vào)',
+  partners: 'Danh mục Khách hàng/NCC',
   products: 'Danh mục sản phẩm',
   debts: 'Công nợ',
   reports: 'Báo cáo & Phân tích',
@@ -104,10 +107,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'inventory' as MainTab,
       label: 'Nhập hàng (Đầu vào)',
-      sublabel: 'Phiếu nhập & Nhà cung cấp',
+      sublabel: 'Phiếu nhập & Chi tiết nhập',
       icon: Package,
       badge: purchasesCount > 0 ? purchasesCount : undefined,
       allowed: currentUser.role !== 'salesperson',
+    },
+    {
+      id: 'partners' as MainTab,
+      label: 'Danh mục Khách hàng/NCC',
+      sublabel: 'Khách hàng & Đơn vị cung cấp',
+      icon: Contact,
+      allowed: true,
     },
     {
       id: 'products' as MainTab,

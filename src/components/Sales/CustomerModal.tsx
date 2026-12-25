@@ -33,6 +33,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   const [address, setAddress] = useState('');
   const [type, setType] = useState<CustomerType>('personal');
   const [idCard, setIdCard] = useState('');
+  const [isSupplier, setIsSupplier] = useState(false);
   const [notes, setNotes] = useState('');
 
   // Target customer ID being edited (can switch dynamically if duplicate code detected)
@@ -56,6 +57,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       setAddress(initialCustomer.address);
       setType(initialCustomer.type);
       setIdCard(initialCustomer.idCard);
+      setIsSupplier(Boolean(initialCustomer.isSupplier));
       setNotes(initialCustomer.notes);
       setDuplicateWarning(null);
     } else {
@@ -72,6 +74,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       setAddress('');
       setType('personal');
       setIdCard('');
+      setIsSupplier(false);
       setNotes('');
       setDuplicateWarning(null);
     }
@@ -157,6 +160,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setAddress(existing.address || '');
     setType(existing.type);
     setIdCard(existing.idCard || '');
+    setIsSupplier(Boolean(existing.isSupplier));
     setNotes(existing.notes || '');
     setDuplicateWarning(null);
   };
@@ -246,6 +250,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       address: address.trim(),
       type,
       idCard: type === 'personal' ? idCard.trim() : '',
+      isSupplier,
       notes: notes.trim(),
       createdAt:
         matchedTarget?.createdAt ||
@@ -574,6 +579,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500"
             />
           </div>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-teal-50/50 transition-colors cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isSupplier}
+              onChange={(e) => setIsSupplier(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+            />
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-semibold text-slate-800">
+                Là Đơn Vị Cung Cấp
+              </div>
+              <p className="text-[11px] text-slate-500 leading-snug">
+                Khi tích chọn, thông tin khách hàng sẽ tự động được thêm và đồng bộ sang Danh mục Nhà cung cấp.
+              </p>
+            </div>
+          </label>
 
           {/* Actions */}
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-3">
