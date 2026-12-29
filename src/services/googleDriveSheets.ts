@@ -391,6 +391,7 @@ export interface SpreadsheetMetadata {
   taxCode?: string;
   address?: string;
   lastSyncedAt?: string;
+  driveModifiedTime?: string;
   totalCustomers?: number;
   totalSuppliers?: number;
   totalProducts?: number;
@@ -407,12 +408,20 @@ export async function fetchSpreadsheetMetadata(
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata | null> {
   try {
-    const metaRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Metadata!A1:B35`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
-    );
+    const [metaRes, driveRes] = await Promise.all([
+      googleApiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Metadata!A1:B200`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      ),
+      googleApiFetch(
+        `https://www.googleapis.com/drive/v3/files/${spreadsheetId}?fields=modifiedTime`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      ).catch(() => null),
+    ]);
 
     if (!metaRes.ok) {
       return null;
@@ -441,6 +450,17 @@ export async function fetchSpreadsheetMetadata(
       if (key === 'totalOrders') meta.totalOrders = parseInt(val, 10) || 0;
       if (key === 'totalPurchases') meta.totalPurchases = parseInt(val, 10) || 0;
       if (key === 'totalDebtPayments') meta.totalDebtPayments = parseInt(val, 10) || 0;
+    }
+
+    if (driveRes && driveRes.ok) {
+      try {
+        const driveJson = await driveRes.json();
+        if (driveJson?.modifiedTime) {
+          meta.driveModifiedTime = String(driveJson.modifiedTime);
+        }
+      } catch {
+        // Non-fatal Drive metadata parse error
+      }
     }
 
     return meta;
@@ -1825,19 +1845,19 @@ export async function loadDataFromGoogleSheets(
       );
     }
 
-    if (hasDeltaColumns(purchaseRows) || (parsedSheetPurchases.length > 0 && (!finalResult.purchases || finalResult.purchases.length === 0))) {
+    if (hasDeltaColumns(purchaseRows) || purchaseRows.length > 1) {
       finalResult.purchases = parsedSheetPurchases;
     }
-    if (hasDeltaColumns(customerRows) || (parsedSheetCustomers.length > 0 && (!finalResult.customers || finalResult.customers.length === 0))) {
+    if (hasDeltaColumns(customerRows) || customerRows.length > 1) {
       finalResult.customers = parsedSheetCustomers;
     }
-    if (hasDeltaColumns(supplierRows) || (parsedSheetSuppliers.length > 0 && (!finalResult.suppliers || finalResult.suppliers.length === 0))) {
+    if (hasDeltaColumns(supplierRows) || supplierRows.length > 1) {
       finalResult.suppliers = parsedSheetSuppliers;
     }
-    if (hasDeltaColumns(productRows) || (parsedSheetProducts.length > 0 && (!finalResult.products || finalResult.products.length === 0))) {
+    if (hasDeltaColumns(productRows) || productRows.length > 1) {
       finalResult.products = parsedSheetProducts;
     }
-    if (hasDeltaColumns(debtRows) || (parsedSheetDebts.length > 0 && (!finalResult.debtPayments || finalResult.debtPayments.length === 0))) {
+    if (hasDeltaColumns(debtRows) || debtRows.length > 1) {
       finalResult.debtPayments = parsedSheetDebts;
     }
   } else {

@@ -95,6 +95,12 @@ export interface MergeServerDataOptions<T> {
   getFallbackKey?: (record: T) => string | undefined;
   /** Optional set of clientIds/recordIds/codes that have a local pending/syncing/failed delete op */
   pendingDeleteKeys?: Set<string>;
+  /**
+   * When true (e.g. manual pull, initial reload, or detected Google Sheets version restore/rollback),
+   * server rows always win over already-`synced` local records even if server `updatedAt` is older.
+   * Local `pending` / `syncing` / `failed` records and pending deletes remain strictly preserved.
+   */
+  authoritativeServer?: boolean;
 }
 
 /**
@@ -113,7 +119,7 @@ export function mergeServerData<T extends SyncableRecord>(
   localRecords: T[] = [],
   options: MergeServerDataOptions<T> = {}
 ): T[] {
-  const { getFallbackKey, pendingDeleteKeys } = options;
+  const { getFallbackKey, pendingDeleteKeys, authoritativeServer } = options;
 
   const isPendingDelete = (rec: T): boolean => {
     if (!pendingDeleteKeys || pendingDeleteKeys.size === 0) return false;
@@ -201,10 +207,12 @@ export function mergeServerData<T extends SyncableRecord>(
       };
       registerKeys(mergedList[matchIdx], matchIdx);
     } else {
-      // Both are synced -> compare updatedAt (Last-Write-Wins)
+      // Both are synced:
+      // - In authoritativeServer mode (manual pull / reload / version restore), always take server row
+      // - Otherwise, compare updatedAt (Last-Write-Wins)
       const serverMs = new Date(serverRec.updatedAt || 0).getTime();
       const localMs = new Date(lRec.updatedAt || 0).getTime();
-      if (localMs > serverMs) {
+      if (!authoritativeServer && localMs > serverMs) {
         mergedList[matchIdx] = {
           ...serverRec,
           ...lRec,
@@ -246,6 +254,15 @@ function buildPendingDeleteKeysForEntity(
   return keys;
 }
 
+export interface MergeAppDataOptions {
+  /**
+   * When true (manual pull, fresh reload, or detected Google Sheets version restore/rollback),
+   * Google Sheets becomes authoritative for all `synced` records and `deletedOrders` tombstones,
+   * while strictly preserving local `pending` / `syncing` / `failed` records and pending delete ops.
+   */
+  authoritativeServer?: boolean;
+}
+
 /**
  * Safely merges a full AppData snapshot fetched from Google Sheets with local AppData
  * and the current persistent syncQueue.
@@ -253,12 +270,13 @@ function buildPendingDeleteKeysForEntity(
 export function mergeAppDataWithServer(
   serverData: AppData,
   localData: AppData,
-  pendingOps: SyncQueueOperation[] = []
+  pendingOps: SyncQueueOperation[] = [],
+  options: MergeAppDataOptions = {}
 ): AppData {
-  const mergedDeleted: DeletedOrderRecord[] = mergeDeletedOrders(
-    localData.deletedOrders || [],
-    serverData.deletedOrders || []
-  );
+  const { authoritativeServer } = options;
+  const mergedDeleted: DeletedOrderRecord[] = authoritativeServer
+    ? [...(serverData.deletedOrders || [])]
+    : mergeDeletedOrders(localData.deletedOrders || [], serverData.deletedOrders || []);
 
   // Also ensure any pending order deletes act as tombstones locally
   const pendingOrderDeleteKeys = buildPendingDeleteKeysForEntity(
@@ -273,6 +291,7 @@ export function mergeAppDataWithServer(
     {
       getFallbackKey: (o) => o.rootCode || o.orderCode,
       pendingDeleteKeys: pendingOrderDeleteKeys,
+      authoritativeServer,
     }
   );
   const cleanOrders = deduplicateOrders(
@@ -287,6 +306,7 @@ export function mergeAppDataWithServer(
   const mergedPurchases = mergeServerData(serverData.purchases || [], localData.purchases || [], {
     getFallbackKey: (p) => p.billNo,
     pendingDeleteKeys: buildPendingDeleteKeysForEntity(pendingOps, 'purchase', (p) => p?.billNo),
+    authoritativeServer,
   }).sort(
     (a, b) =>
       String(b.purchaseDate || '').localeCompare(String(a.purchaseDate || '')) ||
@@ -296,21 +316,25 @@ export function mergeAppDataWithServer(
   const mergedCustomers = mergeServerData(serverData.customers || [], localData.customers || [], {
     getFallbackKey: (c) => c.code,
     pendingDeleteKeys: buildPendingDeleteKeysForEntity(pendingOps, 'customer', (c) => c?.code),
+    authoritativeServer,
   });
 
   const mergedSuppliers = mergeServerData(serverData.suppliers || [], localData.suppliers || [], {
     getFallbackKey: (s) => s.code,
     pendingDeleteKeys: buildPendingDeleteKeysForEntity(pendingOps, 'supplier', (s) => s?.code),
+    authoritativeServer,
   });
 
   const mergedProducts = mergeServerData(serverData.products || [], localData.products || [], {
     getFallbackKey: (p) => p.code,
     pendingDeleteKeys: buildPendingDeleteKeysForEntity(pendingOps, 'product', (p) => p?.code),
+    authoritativeServer,
   });
 
   const mergedDebts = mergeServerData(serverData.debtPayments || [], localData.debtPayments || [], {
     getFallbackKey: (d) => d.code,
     pendingDeleteKeys: buildPendingDeleteKeysForEntity(pendingOps, 'debtPayment', (d) => d?.code),
+    authoritativeServer,
   });
 
   // Preserve local Apps Script config if server didn't store it

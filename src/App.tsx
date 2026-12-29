@@ -182,6 +182,9 @@ export default function App() {
   const skipNextAutoPushRef = React.useRef(false);
   const pullRequestIdRef = React.useRef(0);
   const lastDriveCheckRef = React.useRef<number>(0);
+  const lastDriveModifiedTimeRef = React.useRef<string | null>(null);
+  const lastDriveModSpreadsheetIdRef = React.useRef<string | null>(null);
+  const lastLocalWriteAtRef = React.useRef<number>(0);
   const prevDriveStatusRef = React.useRef<string>(googleConnState.status);
   const wasDriveConnectedRef = React.useRef<boolean>(googleConnState.isConnected);
   const latestDataRef = React.useRef<AppData>(data);
@@ -233,7 +236,25 @@ export default function App() {
       error?: string,
       serverUpdatedAt?: string
     ) => {
-      if (op.action === 'delete') return;
+      if (status === 'synced') {
+        lastLocalWriteAtRef.current = Date.now();
+        lastDriveModifiedTimeRef.current = null;
+      }
+      if (op.action === 'delete') {
+        if (status === 'synced') {
+          setData((prev) => {
+            if (op.databaseId && prev.databaseId && op.databaseId !== prev.databaseId) {
+              return prev;
+            }
+            return {
+              ...prev,
+              lastSyncedAt: serverUpdatedAt || new Date().toISOString(),
+              syncSource: 'google_drive' as const,
+            };
+          });
+        }
+        return;
+      }
       const key = getEntityArrayKey(op.entity);
       setData((prev) => {
         if (op.databaseId && prev.databaseId && op.databaseId !== prev.databaseId) {
@@ -707,7 +728,8 @@ export default function App() {
             databaseId: dbId,
             spreadsheetId: targetSpreadsheetId,
           },
-          pendingOps
+          pendingOps,
+          { authoritativeServer: true }
         );
 
         const resolvedUsers =
@@ -1751,6 +1773,12 @@ export default function App() {
       return;
     }
 
+    // Reset cached Drive modifiedTime when switching spreadsheets
+    if (lastDriveModSpreadsheetIdRef.current !== data.spreadsheetId) {
+      lastDriveModSpreadsheetIdRef.current = data.spreadsheetId;
+      lastDriveModifiedTimeRef.current = null;
+    }
+
     const intervalId = setInterval(async () => {
       if (document.hidden || isSyncing || isAutoSyncing) return;
 
@@ -1759,23 +1787,59 @@ export default function App() {
         if (!token) return;
 
         const meta = await fetchSpreadsheetMetadata(token, data.spreadsheetId!);
-        if (!meta || !meta.lastSyncedAt) return;
+        if (!meta) return;
 
-        const remoteTime = new Date(meta.lastSyncedAt).getTime();
+        const remoteTime = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).getTime() : NaN;
         const localTime = data.lastSyncedAt ? new Date(data.lastSyncedAt).getTime() : 0;
 
-        if (remoteTime > localTime + 3000) {
+        // 1. Detect forward remote updates (other devices)
+        const isNewerRemote = !isNaN(remoteTime) && remoteTime > localTime + 3000;
+        // 2. Detect rollback (Google Sheets File -> Version history restored an older snapshot)
+        const isRollback =
+          !isNaN(remoteTime) && !isNaN(localTime) && localTime > 0 && remoteTime < localTime - 3000;
+
+        // 3. Detect Drive modifiedTime change (catches Version history restore even if lastSyncedAt matches)
+        const remoteDriveMod = meta.driveModifiedTime || null;
+        let isDriveModifiedExternally = false;
+        if (remoteDriveMod) {
+          if (!lastDriveModifiedTimeRef.current) {
+            lastDriveModifiedTimeRef.current = remoteDriveMod;
+          } else if (remoteDriveMod !== lastDriveModifiedTimeRef.current) {
+            const isRecentOwnWrite = Date.now() - lastLocalWriteAtRef.current < 35000;
+            if (!isRecentOwnWrite) {
+              isDriveModifiedExternally = true;
+            } else {
+              lastDriveModifiedTimeRef.current = remoteDriveMod;
+            }
+          }
+        }
+
+        if (isNewerRemote || isRollback || isDriveModifiedExternally) {
           const restored = await loadDataFromGoogleSheets(token, data.spreadsheetId!);
           if (restored) {
             const pendingOps = syncQueue.getOps(selectedDbId);
+            const authoritativeServer = isRollback || isDriveModifiedExternally;
+            skipNextAutoPushRef.current = true;
             setData((prev) => {
-              const merged = mergeAppDataWithServer(restored, prev, pendingOps);
+              const merged = mergeAppDataWithServer(restored, prev, pendingOps, {
+                authoritativeServer,
+              });
               saveData(merged, selectedDbId);
               return merged;
             });
+            if (remoteDriveMod) {
+              lastDriveModifiedTimeRef.current = remoteDriveMod;
+            }
+            const timeLabel = meta.lastSyncedAt
+              ? new Date(meta.lastSyncedAt).toLocaleString('vi-VN')
+              : new Date().toLocaleTimeString('vi-VN');
             setGlobalBanner({
               type: 'success',
-              message: `🔄 Đã tự động cập nhật dữ liệu mới nhất từ Google Sheets (thiết bị khác) lúc ${new Date(meta.lastSyncedAt).toLocaleTimeString('vi-VN')} (giữ nguyên các bản ghi đang chờ gửi)!`,
+              message: isRollback
+                ? `↩️ Phát hiện Google Sheets đã khôi phục phiên bản cũ (${timeLabel}) — đã tự động nạp lại dữ liệu!`
+                : isDriveModifiedExternally
+                ? `🔄 Phát hiện Google Sheets vừa có thay đổi/khôi phục mới — đã tự động nạp lại dữ liệu!`
+                : `🔄 Đã tự động cập nhật dữ liệu mới nhất từ Google Sheets (thiết bị khác) lúc ${new Date(meta.lastSyncedAt!).toLocaleTimeString('vi-VN')} (giữ nguyên các bản ghi đang chờ gửi)!`,
             });
           }
         }
@@ -1974,7 +2038,10 @@ export default function App() {
       const restored = await loadDataFromGoogleSheets(token, data.spreadsheetId);
       if (restored) {
         const pendingOps = syncQueue.getOps(selectedDbId);
-        const updated = mergeAppDataWithServer(restored, data, pendingOps);
+        const updated = mergeAppDataWithServer(restored, data, pendingOps, {
+          authoritativeServer: true,
+        });
+        lastDriveModifiedTimeRef.current = null;
         skipNextAutoPushRef.current = true;
         setData(updated);
         saveData(updated, selectedDbId);
@@ -2050,7 +2117,10 @@ export default function App() {
         const remote = await loadDataFromGoogleSheets(token, data.spreadsheetId);
         if (remote) {
           const pendingOps = syncQueue.getOps(selectedDbId);
-          const merged = mergeAppDataWithServer(remote, latestDataRef.current, pendingOps);
+          const merged = mergeAppDataWithServer(remote, latestDataRef.current, pendingOps, {
+            authoritativeServer: true,
+          });
+          lastDriveModifiedTimeRef.current = null;
           skipNextAutoPushRef.current = true;
           setData(merged);
           saveData(merged, selectedDbId);
@@ -2651,8 +2721,11 @@ export default function App() {
               (restoredData.databaseId && restoredData.databaseId === data.databaseId) ||
               (restoredData.spreadsheetId && restoredData.spreadsheetId === data.spreadsheetId);
             const finalPullData: AppData = isSameDb
-              ? mergeAppDataWithServer(restoredData, data, syncQueue.getOps(selectedDbId))
+              ? mergeAppDataWithServer(restoredData, data, syncQueue.getOps(selectedDbId), {
+                  authoritativeServer: true,
+                })
               : restoredData;
+            lastDriveModifiedTimeRef.current = null;
             skipNextAutoPushRef.current = true;
             setData(finalPullData);
             saveData(finalPullData, selectedDbId);
