@@ -11,11 +11,11 @@
  * 5. Copy the Web app URL into Settings -> Google Drive / Sheets -> Apps Script URL.
  */
 export const GOOGLE_APPS_SCRIPT_CODE_GS = `/**
- * SaleManager-Smart Multi-User Safe Delta Sync Endpoint (v2.1)
+ * SaleManager-Smart Multi-User Safe Delta Sync Endpoint (v2.2)
  * - ZERO full-sheet overwrite (no sheet.clear()).
  * - Concurrency safe with LockService.getScriptLock().
  * - Idempotent upsert by clientId (UUID v4), fallback to recordId / rootCode / code.
- * - Syncs OrderDetails line items per order on create / update / delete.
+ * - Syncs OrderDetails and PurchaseDetails line items per record on create / update / delete.
  * - Supports action: "create" | "update" | "delete" | "ping".
  */
 
@@ -100,7 +100,7 @@ function doGet(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     return jsonResponse({
       status: 'ok',
-      version: '2.1-delta',
+      version: '2.2-delta',
       spreadsheetId: ss.getId(),
       sheets: ss.getSheets().map(function(s) { return s.getName(); }),
       serverTime: new Date().toISOString()
@@ -138,7 +138,7 @@ function doPost(e) {
     if (body.action === 'ping') {
       return jsonResponse({
         status: 'ok',
-        version: '2.1-delta',
+        version: '2.2-delta',
         spreadsheetId: ss.getId(),
         serverTime: new Date().toISOString()
       });
@@ -194,6 +194,9 @@ function doPost(e) {
           deletedByName: createdBy
         });
       }
+      if (entity === 'purchase') {
+        syncPurchaseDetailsDelta(ss, 'delete', body.record || null, clientId, recordId, legacyCode, incomingUpdatedAt);
+      }
       updateMetadataTimestamp(ss, serverNow);
       return jsonResponse({
         status: 'ok',
@@ -233,6 +236,9 @@ function doPost(e) {
       if (entity === 'order') {
         syncOrderDetailsDelta(ss, 'update', record, clientId, recordId, rootCode, legacyCode, incomingUpdatedAt);
       }
+      if (entity === 'purchase') {
+        syncPurchaseDetailsDelta(ss, 'update', record, clientId, recordId, legacyCode, incomingUpdatedAt);
+      }
       updateMetadataTimestamp(ss, serverNow);
       return jsonResponse({
         status: 'ok',
@@ -247,6 +253,9 @@ function doPost(e) {
       sheet.appendRow(rowValues);
       if (entity === 'order') {
         syncOrderDetailsDelta(ss, 'create', record, clientId, recordId, rootCode, legacyCode, incomingUpdatedAt);
+      }
+      if (entity === 'purchase') {
+        syncPurchaseDetailsDelta(ss, 'create', record, clientId, recordId, legacyCode, incomingUpdatedAt);
       }
       updateMetadataTimestamp(ss, serverNow);
       return jsonResponse({
@@ -413,7 +422,10 @@ function buildRowArray(entity, headers, rec, clientId, recordId, updatedAt, crea
       'tổng thanh toán': safeCell(rec.totalAmount),
       'đã trả': safeCell(rec.paidAmount),
       'trạng thái tt': safeCell(rec.paymentStatus),
-      'chi tiết mặt hàng (json)': safeCell(JSON.stringify(rec.items || []))
+      'chi tiết mặt hàng (json)': (function() {
+        var s = JSON.stringify(rec.items || []);
+        return s.length > 48000 ? '' : s;
+      })()
     };
   } else if (entity === 'customer') {
     map = {
@@ -748,6 +760,202 @@ function syncOrderDetailsDelta(ss, action, record, clientId, recordId, rootCode,
       var key = normalizeHeader(hdr);
       if (key === 'stt') return startStt + rIdx;
       if (key === 'mã gốc quy chiếu') return safeCell(rootCode);
+      if (key === 'clientid') return safeCell(clientId);
+      if (key === 'recordid') return safeCell(recordId);
+      if (key === 'updatedat') return safeCell(updatedAt);
+      var colIdx = headerMap[key];
+      return colIdx !== undefined && colIdx < srcRow.length ? srcRow[colIdx] : '';
+    });
+    rowsToAppend.push(outRow);
+  }
+
+  var insertAt = Math.max(2, sheet.getLastRow() + 1);
+  var maxRows = sheet.getMaxRows();
+  if (insertAt + rowsToAppend.length - 1 > maxRows) {
+    sheet.insertRowsAfter(maxRows, insertAt + rowsToAppend.length - 1 - maxRows);
+  }
+  ensureColumnCapacity(sheet, headers.length);
+  sheet.getRange(insertAt, 1, rowsToAppend.length, headers.length).setValues(rowsToAppend);
+}
+
+var PURCHASE_DETAILS_BASE_HEADERS = [
+  'STT', 'Mã phiếu (Bill No)', 'Ngày nhập', 'MST', 'Đơn vị CC', 'Tên Đơn vị CC',
+  'Mã HH', 'Tên Hàng Hóa', 'ĐVT_Mua', 'Số lượng', 'Đơn giá nhập', 'Thành tiền',
+  'Thuế %', 'Tiền thuế GTGT', 'Thành tiền tổng Bill', 'Tổng thuế GTGT', 'TT thanh toán', 'SL nhập lũy kế'
+];
+var PURCHASE_DETAILS_META_HEADERS = ['clientId', 'recordId', 'updatedAt'];
+
+function buildPurchaseDetailMatrixForOneBill(bill) {
+  var items = bill && Array.isArray(bill.items) ? bill.items : [];
+  if (items.length === 0) {
+    return {
+      headers: PURCHASE_DETAILS_BASE_HEADERS.slice(),
+      rows: [[
+        1,
+        bill.billNo || '',
+        bill.purchaseDate || '',
+        bill.supplierTaxCode || '',
+        bill.supplierCode || '',
+        bill.supplierName || '',
+        '',
+        '(Phiếu chưa có mặt hàng nào)',
+        '—',
+        0, 0, 0, 0, 0,
+        Number(bill.subtotal) || 0,
+        Number(bill.totalVat) || 0,
+        Number(bill.totalAmount) || 0,
+        0
+      ]]
+    };
+  }
+  var rows = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i] || {};
+    var isFirst = i === 0;
+    var qty = Number(it.quantity) || 0;
+    var unitPrice = Number(it.unitPrice) || 0;
+    rows.push([
+      i + 1,
+      isFirst ? (bill.billNo || '') : '',
+      isFirst ? (bill.purchaseDate || '') : '',
+      isFirst ? (bill.supplierTaxCode || '') : '',
+      isFirst ? (bill.supplierCode || '') : '',
+      isFirst ? (bill.supplierName || '') : '',
+      it.productCode || '',
+      it.productName || '',
+      it.purchaseUnit || '',
+      qty,
+      unitPrice,
+      Number(it.amount) || 0,
+      Number(it.vatRate) || 0,
+      Number(it.vatAmount) || 0,
+      isFirst ? (Number(bill.subtotal) || 0) : '',
+      isFirst ? (Number(bill.totalVat) || 0) : '',
+      isFirst ? (Number(bill.totalAmount) || 0) : '',
+      Number(it.cumulativeQuantity) || qty
+    ]);
+  }
+  return { headers: PURCHASE_DETAILS_BASE_HEADERS.slice(), rows: rows };
+}
+
+function syncPurchaseDetailsDelta(ss, action, record, clientId, recordId, legacyBillNo, updatedAt) {
+  var shouldWrite = action !== 'delete' && record !== null && record !== undefined;
+  var built = shouldWrite ? buildPurchaseDetailMatrixForOneBill(record) : { headers: PURCHASE_DETAILS_BASE_HEADERS.slice(), rows: [] };
+  var requiredHeaders = built.headers.slice();
+  for (var m = 0; m < PURCHASE_DETAILS_META_HEADERS.length; m++) {
+    if (findHeaderIndex(requiredHeaders, [PURCHASE_DETAILS_META_HEADERS[m]]) === -1) {
+      requiredHeaders.push(PURCHASE_DETAILS_META_HEADERS[m]);
+    }
+  }
+
+  var sheet = ss.getSheetByName('PurchaseDetails');
+  if (!sheet) {
+    if (!shouldWrite) return;
+    sheet = ss.insertSheet('PurchaseDetails');
+    ensureColumnCapacity(sheet, requiredHeaders.length);
+    sheet.getRange(1, 1, 1, requiredHeaders.length).setValues([requiredHeaders]);
+  }
+
+  var headers = shouldWrite ? ensureHeaders(sheet, requiredHeaders) : (
+    sheet.getLastColumn() > 0 && sheet.getLastRow() > 0
+      ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function(v) { return String(v || ''); })
+      : []
+  );
+
+  var lastRow = sheet.getLastRow();
+  var matchedRows = [];
+  var firstMatchedStt = null;
+  var maxStt = 0;
+
+  if (lastRow >= 2 && headers.length > 0) {
+    var values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+    var idxStt = findHeaderIndex(headers, ['stt']);
+    var idxBillNo = findHeaderIndex(headers, ['mã phiếu (bill no)', 'mã phiếu', 'bill no', 'billno']);
+    var idxProdCode = findHeaderIndex(headers, ['mã hh', 'mã hàng hóa']);
+    var idxProdName = findHeaderIndex(headers, ['tên hàng hóa', 'tên hh']);
+    var idxClientId = findHeaderIndex(headers, ['clientid']);
+    var idxRecordId = findHeaderIndex(headers, ['recordid']);
+    var targetCode = String(legacyBillNo || '').trim().toLowerCase();
+
+    for (var i = 0; i < values.length; i++) {
+      var row = values[i];
+      var rowCid = idxClientId !== -1 ? String(row[idxClientId] || '').trim() : '';
+      var rowRid = idxRecordId !== -1 ? String(row[idxRecordId] || '').trim() : '';
+      var rowCode = idxBillNo !== -1 ? String(row[idxBillNo] || '').trim().toLowerCase() : '';
+
+      var isDirect =
+        (clientId && rowCid && rowCid === clientId) ||
+        (recordId && rowRid && rowRid === recordId);
+
+      if (isDirect) {
+        matchedRows.push(i + 2);
+        if (firstMatchedStt === null && idxStt !== -1) {
+          var sttNum = Number(row[idxStt]);
+          if (!isNaN(sttNum) && sttNum > 0) firstMatchedStt = sttNum;
+        }
+        continue;
+      }
+
+      if (!rowCid && !rowRid && targetCode && rowCode && rowCode === targetCode) {
+        matchedRows.push(i + 2);
+        if (firstMatchedStt === null && idxStt !== -1) {
+          var legStt = Number(row[idxStt]);
+          if (!isNaN(legStt) && legStt > 0) firstMatchedStt = legStt;
+        }
+        var j = i + 1;
+        while (j < values.length) {
+          var nr = values[j];
+          var nCid = idxClientId !== -1 ? String(nr[idxClientId] || '').trim() : '';
+          var nRid = idxRecordId !== -1 ? String(nr[idxRecordId] || '').trim() : '';
+          var nCode = idxBillNo !== -1 ? String(nr[idxBillNo] || '').trim() : '';
+          var nProd = idxProdCode !== -1 ? String(nr[idxProdCode] || '').trim() : '';
+          var nName = idxProdName !== -1 ? String(nr[idxProdName] || '').trim() : '';
+          if (nCid || nRid || nCode) break;
+          if (!nProd && !nName) break;
+          matchedRows.push(j + 2);
+          j++;
+        }
+        i = j - 1;
+        continue;
+      }
+
+      if (idxStt !== -1) {
+        var curStt = Number(row[idxStt]);
+        if (!isNaN(curStt) && curStt > maxStt) maxStt = curStt;
+      }
+    }
+  }
+
+  if (matchedRows.length > 0) {
+    matchedRows.sort(function(a, b) { return b - a; });
+    var blockEnd = matchedRows[0];
+    var blockStart = matchedRows[0];
+    for (var d = 1; d < matchedRows.length; d++) {
+      if (matchedRows[d] === blockStart - 1) {
+        blockStart = matchedRows[d];
+      } else {
+        sheet.deleteRows(blockStart, blockEnd - blockStart + 1);
+        blockStart = matchedRows[d];
+        blockEnd = matchedRows[d];
+      }
+    }
+    sheet.deleteRows(blockStart, blockEnd - blockStart + 1);
+  }
+
+  if (!shouldWrite || built.rows.length === 0) return;
+
+  var headerMap = {};
+  for (var h = 0; h < built.headers.length; h++) {
+    headerMap[normalizeHeader(built.headers[h])] = h;
+  }
+
+  var startStt = firstMatchedStt !== null ? firstMatchedStt : (maxStt + 1);
+  var rowsToAppend = [];
+  for (var rIdx = 0; rIdx < built.rows.length; rIdx++) {
+    var srcRow = built.rows[rIdx];
+    var outRow = headers.map(function(hdr) {
+      var key = normalizeHeader(hdr);
+      if (key === 'stt') return startStt + rIdx;
       if (key === 'clientid') return safeCell(clientId);
       if (key === 'recordid') return safeCell(recordId);
       if (key === 'updatedat') return safeCell(updatedAt);

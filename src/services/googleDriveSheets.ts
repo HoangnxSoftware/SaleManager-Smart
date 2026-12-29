@@ -9,6 +9,7 @@ import {
   Supplier,
   Product,
   PurchaseBill,
+  PurchaseItem,
   DebtPayment,
 } from '../types';
 import {
@@ -21,7 +22,7 @@ import {
 } from './orderCodeService';
 import { createDefaultOfficialAdminUser, DEFAULT_SETTINGS } from './storage';
 import { buildOrderDetailsMatrix, buildPurchaseDetailsMatrix } from './excelService';
-import { parsePaymentMethod } from '../utils/formatters';
+import { parsePaymentMethod, parseVietnameseNumber } from '../utils/formatters';
 
 // Initialize Firebase if not already initialized
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
@@ -962,14 +963,40 @@ export async function syncDataToGoogleSheets(
     ['Mã phiếu (Bill No)', 'Ngày nhập', 'Mã NCC', 'MST NCC', 'Tên NCC', 'Thành tiền', 'Tổng thuế', 'Tổng thanh toán', 'Đã trả', 'Trạng thái TT', 'Chi tiết mặt hàng (JSON)', 'clientId', 'updatedAt', 'createdBy', 'recordId'],
     ...data.purchases.map(b => [
       b.billNo, b.purchaseDate, b.supplierCode, b.supplierTaxCode, b.supplierName,
-      String(b.subtotal), String(b.totalVat), String(b.totalAmount), String(b.paidAmount), b.paymentStatus, JSON.stringify(b.items),
+      String(b.subtotal), String(b.totalVat), String(b.totalAmount), String(b.paidAmount), b.paymentStatus,
+      (() => {
+        const raw = JSON.stringify(b.items || []);
+        return raw.length > 48000 ? '' : raw;
+      })(),
       b.clientId || b.id || '', b.updatedAt || b.createdAt || '', b.createdBy || b.createdByName || '', b.id || ''
     ])
   ];
 
   // 6b. PurchaseDetails - Bảng Quản lý nhập hàng đầy đủ các cột và SL nhập lũy kế
   const purchaseDecimals = data.settings?.purchasePriceDecimals ?? 10;
-  const purchaseDetailsRows = buildPurchaseDetailsMatrix(data.purchases || [], purchaseDecimals);
+  const rawPurchaseDetailsRows = buildPurchaseDetailsMatrix(data.purchases || [], purchaseDecimals);
+  const displayBillsForMeta = [...(data.purchases || [])].sort(
+    (a, b) =>
+      (b.purchaseDate || '').localeCompare(a.purchaseDate || '') ||
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+  );
+  const purchaseDetailsMetaPerRow: string[][] = [];
+  for (const bill of displayBillsForMeta) {
+    const rowCount = bill.items && bill.items.length > 0 ? bill.items.length : 1;
+    const metaTuple = [
+      bill.clientId || bill.id || '',
+      bill.id || '',
+      bill.updatedAt || bill.createdAt || '',
+    ];
+    for (let i = 0; i < rowCount; i++) {
+      purchaseDetailsMetaPerRow.push(metaTuple);
+    }
+  }
+  const purchaseDetailsRows: (string | number)[][] = rawPurchaseDetailsRows.map((row, idx) =>
+    idx === 0
+      ? [...row, 'clientId', 'recordId', 'updatedAt']
+      : [...row, ...(purchaseDetailsMetaPerRow[idx - 1] || ['', '', ''])]
+  );
 
   // 7. DebtPayments
   const debtRows: string[][] = [
@@ -1250,6 +1277,9 @@ export async function loadDataFromGoogleSheets(
   const purchasesTab = sheetTitles.includes('Purchases')
     ? 'Purchases'
     : findTab(/^(?!.*(?:purchasedetails|chi\s*tiết)).*(?:purchase|nhập kho|nhap kho|nhapkho)/i);
+  const purchaseDetailsTab = sheetTitles.includes('PurchaseDetails')
+    ? 'PurchaseDetails'
+    : findTab(/purchasedetails|chi\s*tiết\s*nhập/i);
   const debtsTab = sheetTitles.includes('DebtPayments')
     ? 'DebtPayments'
     : findTab(/debt|công nợ|cong no|congno/i);
@@ -1277,6 +1307,7 @@ export async function loadDataFromGoogleSheets(
   if (suppliersTab) tabQueries.push({ key: 'suppliers', title: suppliersTab, range: getReadRange(suppliersTab, 10, 5000) });
   if (productsTab) tabQueries.push({ key: 'products', title: productsTab, range: getReadRange(productsTab, 12, 5000) });
   if (purchasesTab) tabQueries.push({ key: 'purchases', title: purchasesTab, range: getReadRange(purchasesTab, 11, 10000) });
+  if (purchaseDetailsTab) tabQueries.push({ key: 'purchaseDetails', title: purchaseDetailsTab, range: getReadRange(purchaseDetailsTab, 22, 30000) });
   if (debtsTab) tabQueries.push({ key: 'debts', title: debtsTab, range: getReadRange(debtsTab, 8, 5000) });
 
   let metaRows: string[][] = [];
@@ -1285,6 +1316,7 @@ export async function loadDataFromGoogleSheets(
   let supplierRows: string[][] = [];
   let productRows: string[][] = [];
   let purchaseRows: string[][] = [];
+  let purchaseDetailsRows: string[][] = [];
   let debtRows: string[][] = [];
 
   let batchSucceeded = false;
@@ -1309,6 +1341,7 @@ export async function loadDataFromGoogleSheets(
           else if (q.key === 'suppliers') supplierRows = vals;
           else if (q.key === 'products') productRows = vals;
           else if (q.key === 'purchases') purchaseRows = vals;
+          else if (q.key === 'purchaseDetails') purchaseDetailsRows = vals;
           else if (q.key === 'debts') debtRows = vals;
         });
         batchSucceeded = true;
@@ -1340,6 +1373,7 @@ export async function loadDataFromGoogleSheets(
       else if (key === 'suppliers') supplierRows = values;
       else if (key === 'products') productRows = values;
       else if (key === 'purchases') purchaseRows = values;
+      else if (key === 'purchaseDetails') purchaseDetailsRows = values;
       else if (key === 'debts') debtRows = values;
     });
   }
@@ -1711,7 +1745,128 @@ export async function loadDataFromGoogleSheets(
     }
   }
 
-  // 9. Parse human-readable Purchases
+  // 9a. Parse human-readable PurchaseDetails tab into lookup maps by clientId / recordId / billNo
+  //     (Crucial fallback whenever Purchases JSON cell is empty or truncated past 50,000 chars!)
+  const detailItemsByKey = new Map<string, PurchaseItem[]>();
+  const registerDetailItem = (key: string, item: PurchaseItem) => {
+    const arr = detailItemsByKey.get(key) || [];
+    arr.push(item);
+    detailItemsByKey.set(key, arr);
+  };
+  if (purchaseDetailsRows.length > 1) {
+    const pdHdr = (purchaseDetailsRows[0] || []).map((h) => String(h || '').trim().toLowerCase());
+    const findPdCol = (aliases: string[], fallback: number): number => {
+      for (const a of aliases) {
+        const idx = pdHdr.findIndex((h) => h === a);
+        if (idx !== -1) return idx;
+      }
+      for (const a of aliases) {
+        const idx = pdHdr.findIndex((h) => h.includes(a));
+        if (idx !== -1) return idx;
+      }
+      return fallback;
+    };
+    const pdBillNo = findPdCol(['mã phiếu (bill no)', 'mã phiếu', 'bill no', 'billno'], 1);
+    const pdProdCode = findPdCol(['mã hh', 'mã hàng hóa', 'productcode'], 6);
+    const pdProdName = findPdCol(['tên hàng hóa', 'tên hh', 'productname'], 7);
+    const pdUnit = findPdCol(['đvt_mua', 'đvt mua', 'đvt', 'unit'], 8);
+    const pdQty = findPdCol(['số lượng', 'sl', 'quantity'], 9);
+    const pdUnitPrice = findPdCol(['đơn giá nhập', 'đơn giá', 'unitprice'], 10);
+    const pdAmount = findPdCol(['thành tiền', 'amount'], 11);
+    const pdVatRate = findPdCol(['thuế %', 'thuế suất', 'vatrate'], 12);
+    const pdVatAmount = findPdCol(['tiền thuế gtgt', 'thuế gtgt', 'vatamount'], 13);
+    const pdCumQty = findPdCol(['sl nhập lũy kế', 'lũy kế'], 17);
+    const pdCid = pdHdr.indexOf('clientid');
+    const pdRid = pdHdr.indexOf('recordid');
+
+    let hasActiveBill = false;
+    let activeCid = '';
+    let activeRid = '';
+    let activeBillNo = '';
+    let itemSeq = 0;
+
+    for (let i = 1; i < purchaseDetailsRows.length; i++) {
+      const r = purchaseDetailsRows[i] || [];
+      const rowBillNo = pdBillNo !== -1 ? String(r[pdBillNo] || '').trim() : '';
+      const rowCid = pdCid !== -1 ? String(r[pdCid] || '').trim() : '';
+      const rowRid = pdRid !== -1 ? String(r[pdRid] || '').trim() : '';
+      const prodCode = pdProdCode !== -1 ? String(r[pdProdCode] || '').trim() : '';
+      const prodName = pdProdName !== -1 ? String(r[pdProdName] || '').trim() : '';
+
+      // Skip repeated header row if any
+      if (rowBillNo === 'Mã phiếu (Bill No)' || prodCode === 'Mã HH') continue;
+
+      if (rowBillNo || rowCid || rowRid) {
+        if (rowBillNo && !rowCid && !rowRid) {
+          activeCid = '';
+          activeRid = '';
+          activeBillNo = rowBillNo;
+        } else {
+          const samePrevBill =
+            hasActiveBill &&
+            ((Boolean(rowCid) && activeCid === rowCid) || (Boolean(rowRid) && activeRid === rowRid));
+          activeCid = rowCid;
+          activeRid = rowRid;
+          activeBillNo = rowBillNo || (samePrevBill ? activeBillNo : '');
+        }
+        hasActiveBill = true;
+      }
+
+      if (!hasActiveBill) continue;
+      // Skip empty placeholder rows emitted for zero-item bills
+      if (!prodCode && (!prodName || prodName === '(Phiếu chưa có mặt hàng nào)')) continue;
+
+      const quantity = pdQty !== -1 ? parseVietnameseNumber(r[pdQty]) : 0;
+      const unitPrice = pdUnitPrice !== -1 ? parseVietnameseNumber(r[pdUnitPrice]) : 0;
+      const rawAmount = pdAmount !== -1 ? parseVietnameseNumber(r[pdAmount]) : 0;
+      const amount = rawAmount !== 0 ? rawAmount : quantity * unitPrice;
+      const vatRate = pdVatRate !== -1 ? parseVietnameseNumber(r[pdVatRate]) : 0;
+      const rawVatAmount = pdVatAmount !== -1 ? parseVietnameseNumber(r[pdVatAmount]) : 0;
+      const vatAmount = rawVatAmount !== 0 ? rawVatAmount : (amount * vatRate) / 100;
+      const cumulativeQuantity = pdCumQty !== -1 ? parseVietnameseNumber(r[pdCumQty]) : 0;
+
+      itemSeq += 1;
+      const item: PurchaseItem = {
+        id: `pitem-${activeRid || activeCid || activeBillNo || 'bill'}-${itemSeq}`,
+        productCode: prodCode,
+        productName: prodName || prodCode,
+        purchaseUnit: pdUnit !== -1 ? String(r[pdUnit] || '').trim() || 'Cái' : 'Cái',
+        quantity,
+        unitPrice,
+        amount,
+        vatRate,
+        vatAmount,
+        totalAmount: amount + vatAmount,
+        ...(cumulativeQuantity > 0 ? { cumulativeQuantity } : {}),
+      };
+
+      if (activeCid) registerDetailItem(`cid:${activeCid.toLowerCase()}`, item);
+      if (activeRid) registerDetailItem(`rid:${activeRid.toLowerCase()}`, item);
+      if (activeBillNo) registerDetailItem(`bill:${activeBillNo.toLowerCase()}`, item);
+    }
+  }
+
+  const resolvePurchaseDetailItems = (bill: {
+    clientId?: string;
+    id?: string;
+    billNo?: string;
+  }): PurchaseItem[] => {
+    if (bill.clientId) {
+      const byCid = detailItemsByKey.get(`cid:${bill.clientId.trim().toLowerCase()}`);
+      if (byCid && byCid.length > 0) return byCid;
+    }
+    if (bill.id) {
+      const byRid = detailItemsByKey.get(`rid:${bill.id.trim().toLowerCase()}`);
+      if (byRid && byRid.length > 0) return byRid;
+    }
+    if (bill.billNo) {
+      const byBill = detailItemsByKey.get(`bill:${bill.billNo.trim().toLowerCase()}`);
+      if (byBill && byBill.length > 0) return byBill;
+    }
+    return [];
+  };
+
+  // 9. Parse human-readable Purchases (recover items from PurchaseDetails when JSON is missing/truncated)
   const parsedSheetPurchases: PurchaseBill[] = [];
   if (purchaseRows.length > 1) {
     const purHdr = (purchaseRows[0] || []).map((h) => String(h || '').trim().toLowerCase());
@@ -1736,21 +1891,32 @@ export async function loadDataFromGoogleSheets(
       const paid = Number(r[8]) || 0;
       const pStatus = (r[9] || 'paid') as any;
 
-      let items: any[] = [];
-      if (r[10]) {
-        try {
-          const pItems = JSON.parse(r[10]);
-          if (Array.isArray(pItems)) items = pItems;
-        } catch {}
-      }
-
       const cid = iCid !== -1 && r[iCid] ? String(r[iCid]).trim() : undefined;
       const rid = iRid !== -1 && r[iRid] ? String(r[iRid]).trim() : undefined;
       const upd = iUpd !== -1 && r[iUpd] ? String(r[iUpd]).trim() : undefined;
       const by = iBy !== -1 && r[iBy] ? String(r[iBy]).trim() : undefined;
+      const billId = rid || cid || `pur-${billNo}`;
+
+      let items: PurchaseItem[] = [];
+      if (r[10]) {
+        try {
+          const pItems = JSON.parse(r[10]);
+          if (Array.isArray(pItems)) items = pItems;
+        } catch {
+          // Truncated or invalid JSON — will recover from PurchaseDetails below
+        }
+      }
+
+      const detailItems = resolvePurchaseDetailItems({ clientId: cid, id: billId, billNo });
+      if (detailItems.length > 0 && (items.length === 0 || detailItems.length > items.length)) {
+        items = detailItems;
+      }
+
+      const calcSub = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+      const calcVat = items.reduce((s, it) => s + (Number(it.vatAmount) || 0), 0);
 
       parsedSheetPurchases.push({
-        id: rid || cid || `pur-${billNo}`,
+        id: billId,
         clientId: cid || rid || undefined,
         createdBy: by || undefined,
         syncStatus: 'synced',
@@ -1760,9 +1926,9 @@ export async function loadDataFromGoogleSheets(
         supplierName: sName || 'Nhà cung cấp',
         supplierTaxCode: sTax,
         items,
-        subtotal: sub,
-        totalVat: vat,
-        totalAmount: tot,
+        subtotal: sub || calcSub,
+        totalVat: vat || calcVat,
+        totalAmount: tot || calcSub + calcVat,
         paidAmount: paid,
         paymentStatus: pStatus,
         createdById: 'admin-1',
