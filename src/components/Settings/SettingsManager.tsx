@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AppData, AppSettings, AppUser, InitialSheetLoadStatus, Order, OrderCodeRule, OrderCodePatternType, SalesInvoicePrintSettings, UiTheme } from '../../types';
 import { loadDataFromGoogleSheets, getAccessToken, googleSignIn } from '../../services/googleDriveSheets';
-import { pingAppsScriptUrl } from '../../services/deltaSyncTransport';
-import { GOOGLE_APPS_SCRIPT_CODE_GS } from '../../services/appsScriptTemplate';
 import { syncQueue, mergeAppDataWithServer } from '../../services/syncEngine';
 import { DEFAULT_ORDER_CODE_RULES, formatOrderCode, getLocalTodayYMD } from '../../services/orderCodeService';
 import { formatDate } from '../../utils/formatters';
@@ -47,8 +45,6 @@ import {
   Download,
   TrendingUp,
   Calendar,
-  Copy,
-  Code2,
 } from 'lucide-react';
 
 interface SettingsManagerProps {
@@ -97,10 +93,6 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
   const [sheetsWebUrl, setSheetsWebUrl] = useState<string | null>(
     data.spreadsheetId ? `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit` : null
   );
-  const [isTestingAppsScript, setIsTestingAppsScript] = useState(false);
-  const [appsScriptTestResult, setAppsScriptTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [isCodeModalOpen, setIsCodeModalOpen] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
 
   // Order Code Rules state
   const [rules, setRules] = useState<OrderCodeRule[]>(() => {
@@ -489,15 +481,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       setSyncSuccessMsg(null);
       setSyncErrorMsg(null);
 
-      if (!form.appsScriptUrl?.trim()) {
-        let token = await getAccessToken();
-        if (!token) {
-          const signinRes = await googleSignIn();
-          token = signinRes?.accessToken || null;
-        }
-        if (!token) {
-          throw new Error('Vui lòng kết nối tài khoản Google (hoặc cấu hình Apps Script URL) để đẩy thay đổi.');
-        }
+      let token = await getAccessToken();
+      if (!token) {
+        const signinRes = await googleSignIn();
+        token = signinRes?.accessToken || null;
+      }
+      if (!token) {
+        throw new Error('Vui lòng kết nối tài khoản Google để đẩy thay đổi.');
       }
 
       // Multi-user safe rule: NEVER wipe & overwrite the entire spreadsheet!
@@ -518,33 +508,6 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       setSyncErrorMsg(err.message || 'Lỗi khi đồng bộ Google Drive / Sheets.');
     } finally {
       setIsSyncing(false);
-    }
-  };
-
-  const handleTestAppsScript = async () => {
-    setIsTestingAppsScript(true);
-    setAppsScriptTestResult(null);
-    const res = await pingAppsScriptUrl(
-      form.appsScriptUrl || '',
-      form.appsScriptSecret,
-      data.spreadsheetId
-    );
-    setAppsScriptTestResult({ ok: res.ok, message: res.message });
-    setIsTestingAppsScript(false);
-  };
-
-  const handleSaveAppsScriptConfig = () => {
-    onUpdateSettings(form);
-    setAppsScriptTestResult({ ok: true, message: 'Đã lưu cấu hình Apps Script Web App!' });
-  };
-
-  const handleCopyCodeGs = async () => {
-    try {
-      await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_CODE_GS);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      // Fallback: ignore if clipboard blocked
     }
   };
 
@@ -1087,124 +1050,6 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 <div className={themeStyles.errorAlert}>
                   <AlertTriangle className={themeStyles.errorIcon} />
                   <span>{syncErrorMsg}</span>
-                </div>
-              )}
-
-              {/* Multi-user Safe Delta Sync: Google Apps Script (LockService) Configuration */}
-              <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h4 className="font-bold text-xs sm:text-sm text-indigo-950 flex items-center gap-2">
-                      <Code2 className="w-4 h-4 text-indigo-600" />
-                      <span>Đồng bộ Multi-user an toàn qua Google Apps Script (Khóa LockService)</span>
-                    </h4>
-                    <p className="text-[11px] text-indigo-900/75 mt-0.5 leading-relaxed">
-                      Tùy chọn khuyến nghị khi nhiều nhân viên cùng thao tác: gửi từng bản ghi delta (create/update/delete) vào Web App có khóa đồng thời & chống trùng theo clientId UUID v4. Nếu để trống, hệ thống tự dùng chế độ ghi delta từng dòng trực tiếp qua Google Sheets API v4 (không bao giờ xóa sạch bảng).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsCodeModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold shrink-0 cursor-pointer"
-                  >
-                    <Code2 className="w-3.5 h-3.5" />
-                    <span>Xem mã Code.gs</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Apps Script Web App URL
-                    </label>
-                    <input
-                      type="url"
-                      value={form.appsScriptUrl || ''}
-                      onChange={(e) => setForm({ ...form, appsScriptUrl: e.target.value })}
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Mã bảo mật (Tùy chọn)
-                    </label>
-                    <input
-                      type="password"
-                      value={form.appsScriptSecret || ''}
-                      onChange={(e) => setForm({ ...form, appsScriptSecret: e.target.value })}
-                      placeholder="Khớp SYNC_SECRET"
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleSaveAppsScriptConfig}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Lưu cấu hình Apps Script</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleTestAppsScript}
-                    disabled={isTestingAppsScript || !form.appsScriptUrl?.trim()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isTestingAppsScript ? 'animate-spin' : ''}`} />
-                    <span>Kiểm tra kết nối</span>
-                  </button>
-                  {appsScriptTestResult && (
-                    <span
-                      className={`text-xs font-semibold ${
-                        appsScriptTestResult.ok ? 'text-emerald-700' : 'text-rose-700'
-                      }`}
-                    >
-                      {appsScriptTestResult.ok ? '✓ ' : '✗ '}
-                      {appsScriptTestResult.message}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {isCodeModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs">
-                  <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[86vh] flex flex-col border border-slate-200 overflow-hidden">
-                    <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
-                      <div>
-                        <h3 className="font-bold text-sm">Mã Google Apps Script (Code.gs) — Multi-user Safe</h3>
-                        <p className="text-[11px] text-slate-300">
-                          Mở Google Sheets → Tiện ích mở rộng → Apps Script → dán toàn bộ mã → Triển khai → Ứng dụng web (Quyền truy cập: Bất kỳ ai)
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsCodeModalOpen(false)}
-                        className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="px-5 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-                      <span className="text-xs font-medium text-slate-600">
-                        Hỗ trợ: LockService.getScriptLock(), Idempotent upsert theo clientId, create/update/delete, không bao giờ gọi sheet.clear().
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyCodeGs}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                      >
-                        {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedCode ? 'Đã sao chép' : 'Sao chép Code.gs'}</span>
-                      </button>
-                    </div>
-                    <pre className="flex-1 overflow-auto p-4 bg-slate-950 text-slate-100 text-[11px] leading-relaxed font-mono select-all">
-                      {GOOGLE_APPS_SCRIPT_CODE_GS}
-                    </pre>
-                  </div>
                 </div>
               )}
 
