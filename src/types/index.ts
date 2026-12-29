@@ -1,5 +1,35 @@
 export type UserRole = 'admin' | 'manager' | 'salesperson';
 
+export type SyncStatus = 'pending' | 'syncing' | 'synced' | 'failed';
+export type SyncEntityType =
+  | 'order'
+  | 'purchase'
+  | 'customer'
+  | 'supplier'
+  | 'product'
+  | 'debtPayment';
+export type SyncAction = 'create' | 'update' | 'delete';
+
+export interface SyncQueueOperation {
+  opId: string; // UUID v4 idempotency key for this queue command
+  databaseId: string;
+  spreadsheetId?: string;
+  entity: SyncEntityType;
+  action: SyncAction;
+  clientId: string; // UUID v4 identifying the target record
+  recordId: string;
+  payload?: any; // Full record snapshot (omitted or minimal on delete)
+  updatedAt: string; // ISO timestamp
+  createdBy: string; // User name or email
+  status: SyncStatus;
+  retryCount: number;
+  lastError?: string;
+  createdAt: string;
+  nextRetryAt?: number; // epoch ms
+  deviceId?: string;
+  deviceName?: string;
+}
+
 export interface AppUser {
   id: string;
   username: string;
@@ -28,6 +58,11 @@ export interface Customer {
   isSupplier?: boolean; // Là Đơn Vị Cung Cấp (tự động đồng bộ sang Danh mục NCC khi tích chọn)
   notes: string; // Ghi chú
   createdAt: string;
+  clientId?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
 }
 
 export interface Supplier {
@@ -42,6 +77,11 @@ export interface Supplier {
   address: string; // Địa chỉ
   notes: string; // Ghi chú
   createdAt: string;
+  clientId?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
 }
 
 export interface Product {
@@ -58,6 +98,11 @@ export interface Product {
   defaultSalePrice?: number; // Giá bán mặc định (Giá đã bao gồm thuế GTGT, theo ĐVT_Bán)
   priceVariance?: number; // Biên độ giá (+/-)
   notes?: string;
+  clientId?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
 }
 
 export interface OrderItem {
@@ -108,6 +153,10 @@ export interface Order {
   updatedByName?: string;
   createdAt: string;
   updatedAt: string;
+  clientId?: string;
+  createdBy?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
 }
 
 export type OrderCodePatternType = 'prefix_only' | 'date_only' | 'prefix_and_date';
@@ -158,6 +207,10 @@ export interface PurchaseBill {
   updatedByName?: string;
   createdAt: string;
   updatedAt: string;
+  clientId?: string;
+  createdBy?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
 }
 
 export interface DebtPayment {
@@ -174,6 +227,11 @@ export interface DebtPayment {
   createdById?: string;
   createdByName?: string;
   createdAt: string;
+  clientId?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
 }
 
 export type AuditLogAction = 'create' | 'update' | 'delete' | 'import' | 'import_excel' | 'status_change';
@@ -302,6 +360,8 @@ export interface AppSettings {
   salePriceVarianceCompareModes?: SalePriceVarianceCompareModes; // Các mốc đối chiếu giá bán
   salePriceVarianceStartDate?: string; // Ngày bắt đầu áp dụng cảnh báo (YYYY-MM-DD; để trống = thời điểm hiện tại)
   salePriceVarianceEndDate?: string; // Ngày kết thúc áp dụng cảnh báo (YYYY-MM-DD; để trống = thời điểm hiện tại)
+  appsScriptUrl?: string; // URL Web App Google Apps Script (Code.gs) để đồng bộ delta có khóa LockService
+  appsScriptSecret?: string; // Mã bảo mật tùy chọn (SYNC_SECRET) khớp với Script Properties trên Apps Script
 }
 
 export interface DatabaseProfile {

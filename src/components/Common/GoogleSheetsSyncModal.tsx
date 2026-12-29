@@ -12,6 +12,7 @@ import {
   DRIVE_FOLDER_NAME,
 } from '../../services/googleDriveSheets';
 import { createNewDatabase } from '../../services/storage';
+import { syncQueue } from '../../services/syncEngine';
 import { useConfirm } from '../../context/ConfirmContext';
 import {
   Cloud,
@@ -249,12 +250,26 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
       setIsExecuting(true);
       setErrorMessage(null);
 
-      const res = await syncDataToGoogleSheets(data, accessToken, selectedSheetId);
+      // Multi-user safe rule: NEVER wipe & overwrite an existing spreadsheet!
+      // Flush all pending per-record delta operations in the queue safely.
+      await syncQueue.retryAll(data.databaseId);
+      const snap = syncQueue.getSnapshot(data.databaseId);
+      const remaining = snap.pendingCount + snap.failedCount;
+      const webUrl = `https://docs.google.com/spreadsheets/d/${selectedSheetId}/edit`;
+      const nowIso = new Date().toISOString();
+
+      if (remaining > 0) {
+        setErrorMessage(
+          `Còn ${remaining} thao tác chưa lên Sheets (${snap.failedCount} lỗi). Vui lòng kiểm tra hàng đợi đồng bộ hoặc kết nối mạng.`
+        );
+        return;
+      }
+
       setSuccessMessage(
-        'Đã đẩy và sao lưu dữ liệu toàn vẹn dạng text lên Google Sheets thành công!'
+        'Đã đồng bộ an toàn các thay đổi (delta upsert) lên Google Sheets mà không ghi đè toàn bảng!'
       );
       if (onSuccessPush) {
-        onSuccessPush(res.spreadsheetId, res.webUrl, res.lastSyncedAt);
+        onSuccessPush(selectedSheetId, webUrl, nowIso);
       }
       setTimeout(() => {
         onClose();

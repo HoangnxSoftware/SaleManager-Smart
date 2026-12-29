@@ -223,7 +223,7 @@ export const googleSignOut = async () => {
  * Central fetch wrapper for Google Drive & Google Sheets APIs.
  * Automatically detects network interruptions and expired/revoked OAuth sessions (401/403 auth errors).
  */
-async function googleApiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function googleApiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     const msg = 'Mất kết nối Internet. Kết nối Google Drive đang bị gián đoạn.';
     markGoogleConnectionInterrupted(msg);
@@ -599,7 +599,7 @@ function toRawSheetRow(row: (string | number)[]): (string | number)[] {
   });
 }
 
-function getColumnLetter(colIndex: number): string {
+export function getColumnLetter(colIndex: number): string {
   let temp = colIndex;
   let letter = '';
   while (temp > 0) {
@@ -771,17 +771,17 @@ export async function syncDataToGoogleSheets(
 
   // 2. Customers
   const customerRows: string[][] = [
-    ['Mã KH', 'Tên khách hàng', 'Tên gợi nhớ', 'Mã số thuế', 'Số điện thoại', 'Địa chỉ', 'Loại KH', 'Số CCCD', 'Ghi chú', 'Ngày tạo', 'Mã Phần Mềm', 'Tên Đối Chiếu', 'Là ĐVCC'],
+    ['Mã KH', 'Tên khách hàng', 'Tên gợi nhớ', 'Mã số thuế', 'Số điện thoại', 'Địa chỉ', 'Loại KH', 'Số CCCD', 'Ghi chú', 'Ngày tạo', 'Mã Phần Mềm', 'Tên Đối Chiếu', 'Là ĐVCC', 'clientId', 'updatedAt', 'createdBy', 'recordId'],
     ...data.customers.map(c => [
-      c.code, c.name, c.shortName, c.taxCode, c.phone, c.address, c.type, c.idCard, c.notes, c.createdAt, c.softwareCode || '', c.reconciliationName || '', c.isSupplier ? '1' : '0'
+      c.code, c.name, c.shortName, c.taxCode, c.phone, c.address, c.type, c.idCard, c.notes, c.createdAt, c.softwareCode || '', c.reconciliationName || '', c.isSupplier ? '1' : '0', c.clientId || c.id || '', c.updatedAt || c.createdAt || '', c.createdBy || '', c.id || ''
     ])
   ];
 
   // 3. Suppliers
   const supplierRows: string[][] = [
-    ['Mã NCC', 'Tên nhà cung cấp', 'Tên gợi nhớ', 'Mã số thuế', 'Số điện thoại', 'Địa chỉ', 'Ghi chú', 'Ngày tạo', 'Mã Phần Mềm', 'Tên Đối Chiếu'],
+    ['Mã NCC', 'Tên nhà cung cấp', 'Tên gợi nhớ', 'Mã số thuế', 'Số điện thoại', 'Địa chỉ', 'Ghi chú', 'Ngày tạo', 'Mã Phần Mềm', 'Tên Đối Chiếu', 'clientId', 'updatedAt', 'createdBy', 'recordId'],
     ...data.suppliers.map(s => [
-      s.code, s.name, s.shortName, s.taxCode, s.phone, s.address, s.notes, s.createdAt, s.softwareCode || '', s.reconciliationName || ''
+      s.code, s.name, s.shortName, s.taxCode, s.phone, s.address, s.notes, s.createdAt, s.softwareCode || '', s.reconciliationName || '', s.clientId || s.id || '', s.updatedAt || s.createdAt || '', s.createdBy || '', s.id || ''
     ])
   ];
 
@@ -800,6 +800,10 @@ export async function syncDataToGoogleSheets(
       'Mã đối chiếu',
       'Giá bán mặc định',
       'Biên độ (+/-)',
+      'clientId',
+      'updatedAt',
+      'createdBy',
+      'recordId',
     ],
     ...data.products.map((p) => [
       p.code,
@@ -818,6 +822,10 @@ export async function syncDataToGoogleSheets(
       p.priceVariance !== undefined && p.priceVariance !== null && !isNaN(p.priceVariance)
         ? String(p.priceVariance)
         : '',
+      p.clientId || p.id || '',
+      p.updatedAt || '',
+      p.createdBy || '',
+      p.id || '',
     ]),
   ];
 
@@ -846,6 +854,10 @@ export async function syncDataToGoogleSheets(
       'Người sửa gần nhất',
       'Ghi chú',
       'Chi tiết mặt hàng (JSON)',
+      'clientId',
+      'updatedAt',
+      'createdBy',
+      'recordId',
     ],
     ...processedOrders.map((o) => [
       o.orderCode,
@@ -869,6 +881,10 @@ export async function syncDataToGoogleSheets(
       o.updatedByName || '',
       o.notes || '',
       JSON.stringify(o.items),
+      o.clientId || o.id || '',
+      o.updatedAt || o.createdAt || '',
+      o.createdBy || o.createdByName || '',
+      o.id || '',
     ]),
   ];
 
@@ -905,10 +921,11 @@ export async function syncDataToGoogleSheets(
 
   // 6. Purchases
   const purchaseRows: string[][] = [
-    ['Mã phiếu (Bill No)', 'Ngày nhập', 'Mã NCC', 'MST NCC', 'Tên NCC', 'Thành tiền', 'Tổng thuế', 'Tổng thanh toán', 'Đã trả', 'Trạng thái TT', 'Chi tiết mặt hàng (JSON)'],
+    ['Mã phiếu (Bill No)', 'Ngày nhập', 'Mã NCC', 'MST NCC', 'Tên NCC', 'Thành tiền', 'Tổng thuế', 'Tổng thanh toán', 'Đã trả', 'Trạng thái TT', 'Chi tiết mặt hàng (JSON)', 'clientId', 'updatedAt', 'createdBy', 'recordId'],
     ...data.purchases.map(b => [
       b.billNo, b.purchaseDate, b.supplierCode, b.supplierTaxCode, b.supplierName,
-      String(b.subtotal), String(b.totalVat), String(b.totalAmount), String(b.paidAmount), b.paymentStatus, JSON.stringify(b.items)
+      String(b.subtotal), String(b.totalVat), String(b.totalAmount), String(b.paidAmount), b.paymentStatus, JSON.stringify(b.items),
+      b.clientId || b.id || '', b.updatedAt || b.createdAt || '', b.createdBy || b.createdByName || '', b.id || ''
     ])
   ];
 
@@ -918,9 +935,10 @@ export async function syncDataToGoogleSheets(
 
   // 7. DebtPayments
   const debtRows: string[][] = [
-    ['Mã phiếu', 'Loại', 'Mã đối tượng', 'Tên đối tượng', 'Ngày trả nợ', 'Số tiền', 'PT thanh toán', 'Ghi chú'],
+    ['Mã phiếu', 'Loại', 'Mã đối tượng', 'Tên đối tượng', 'Ngày trả nợ', 'Số tiền', 'PT thanh toán', 'Ghi chú', 'clientId', 'updatedAt', 'createdBy', 'recordId'],
     ...data.debtPayments.map(d => [
-      d.code, d.type, d.entityCode, d.entityName, d.date, String(d.amount), d.paymentMethod, d.notes
+      d.code, d.type, d.entityCode, d.entityName, d.date, String(d.amount), d.paymentMethod, d.notes,
+      d.clientId || d.id || '', d.updatedAt || d.createdAt || '', d.createdBy || d.createdByName || '', d.id || ''
     ])
   ];
 
@@ -1374,6 +1392,10 @@ export async function loadDataFromGoogleSheets(
     const idxUpdatedByName = getColIdx(['người sửa gần nhất', 'người sửa', 'updatedbyname'], -1);
     const idxNotes = getColIdx(['ghi chú', 'notes'], 15);
     const idxItems = getColIdx(['chi tiết mặt hàng', 'chi tiết', 'items'], 16);
+    const idxClientId = getColIdx(['clientid'], -1);
+    const idxUpdatedAt = getColIdx(['updatedat'], -1);
+    const idxCreatedBy = getColIdx(['createdby'], -1);
+    const idxRecordId = getColIdx(['recordid'], -1);
 
     const firstCell = String(headerRow[idxCode] !== undefined ? headerRow[idxCode] : (headerRow[0] || '')).trim().toLowerCase();
     const isFirstRowHeader = /mã|stt|ngày|code|date|đơn/i.test(firstCell);
@@ -1456,8 +1478,14 @@ export async function loadDataFromGoogleSheets(
         ];
       }
 
+      const rowClientId = idxClientId !== -1 && r[idxClientId] ? String(r[idxClientId]).trim() : undefined;
+      const rowUpdatedAt = idxUpdatedAt !== -1 && r[idxUpdatedAt] ? String(r[idxUpdatedAt]).trim() : undefined;
+      const rowCreatedBy = idxCreatedBy !== -1 && r[idxCreatedBy] ? String(r[idxCreatedBy]).trim() : undefined;
+      const rowRecordId = idxRecordId !== -1 && r[idxRecordId] ? String(r[idxRecordId]).trim() : undefined;
+
       parsedSheetOrders.push({
-        id: `ord-${code}`,
+        id: rowRecordId || rowClientId || `ord-${code}`,
+        clientId: rowClientId || rowRecordId || undefined,
         rootCode: rootCode || undefined,
         orderCode: code,
         orderDate: ordDate,
@@ -1481,9 +1509,11 @@ export async function loadDataFromGoogleSheets(
         notes,
         createdById: createdById || '',
         createdByName: createdByName || '',
+        createdBy: rowCreatedBy || createdByName || undefined,
         updatedByName: updatedByName || '',
         createdAt: ordDate + 'T08:00:00.000Z',
-        updatedAt: ordDate + 'T08:00:00.000Z',
+        updatedAt: rowUpdatedAt || ordDate + 'T08:00:00.000Z',
+        syncStatus: 'synced',
       });
     }
   }
@@ -1491,6 +1521,13 @@ export async function loadDataFromGoogleSheets(
   // 6. Parse human-readable Customers
   const parsedSheetCustomers: Customer[] = [];
   if (customerRows.length > 1) {
+    const cHdr = (customerRows[0] || []).map((h) => String(h || '').trim().toLowerCase());
+    const cIdx = (name: string) => cHdr.indexOf(name);
+    const iCid = cIdx('clientid');
+    const iUpd = cIdx('updatedat');
+    const iBy = cIdx('createdby');
+    const iRid = cIdx('recordid');
+
     for (let i = 1; i < customerRows.length; i++) {
       const r = customerRows[i];
       if (!r || !r[0] || !String(r[0]).trim()) continue;
@@ -1498,8 +1535,14 @@ export async function loadDataFromGoogleSheets(
       if (code === 'Mã KH') continue;
       const rawIsSupplier = String(r[12] || '').trim().toLowerCase();
       const isSupplier = ['1', 'true', 'có', 'co', 'yes', 'x'].includes(rawIsSupplier);
+      const cid = iCid !== -1 && r[iCid] ? String(r[iCid]).trim() : undefined;
+      const rid = iRid !== -1 && r[iRid] ? String(r[iRid]).trim() : undefined;
       parsedSheetCustomers.push({
-        id: `cust-${code}`,
+        id: rid || cid || `cust-${code}`,
+        clientId: cid || rid || undefined,
+        updatedAt: iUpd !== -1 && r[iUpd] ? String(r[iUpd]).trim() : undefined,
+        createdBy: iBy !== -1 && r[iBy] ? String(r[iBy]).trim() : undefined,
+        syncStatus: 'synced',
         code,
         name: String(r[1] || code).toUpperCase(),
         shortName: String(r[2] || ''),
@@ -1520,13 +1563,26 @@ export async function loadDataFromGoogleSheets(
   // 7. Parse human-readable Suppliers
   const parsedSheetSuppliers: Supplier[] = [];
   if (supplierRows.length > 1) {
+    const sHdr = (supplierRows[0] || []).map((h) => String(h || '').trim().toLowerCase());
+    const sIdx = (name: string) => sHdr.indexOf(name);
+    const iCid = sIdx('clientid');
+    const iUpd = sIdx('updatedat');
+    const iBy = sIdx('createdby');
+    const iRid = sIdx('recordid');
+
     for (let i = 1; i < supplierRows.length; i++) {
       const r = supplierRows[i];
       if (!r || !r[0] || !String(r[0]).trim()) continue;
       const code = String(r[0]).trim();
       if (code === 'Mã NCC') continue;
+      const cid = iCid !== -1 && r[iCid] ? String(r[iCid]).trim() : undefined;
+      const rid = iRid !== -1 && r[iRid] ? String(r[iRid]).trim() : undefined;
       parsedSheetSuppliers.push({
-        id: `sup-${code}`,
+        id: rid || cid || `sup-${code}`,
+        clientId: cid || rid || undefined,
+        updatedAt: iUpd !== -1 && r[iUpd] ? String(r[iUpd]).trim() : undefined,
+        createdBy: iBy !== -1 && r[iBy] ? String(r[iBy]).trim() : undefined,
+        syncStatus: 'synced',
         code,
         name: String(r[1] || code).toUpperCase(),
         shortName: String(r[2] || ''),
@@ -1559,6 +1615,10 @@ export async function loadDataFromGoogleSheets(
     };
     const idxDefaultPrice = findProdCol(['giá bán mặc định', 'default sale price'], 10);
     const idxVariance = findProdCol(['biên độ', 'variance'], 11);
+    const idxProdCid = pColMap['clientid'] ?? -1;
+    const idxProdUpd = pColMap['updatedat'] ?? -1;
+    const idxProdBy = pColMap['createdby'] ?? -1;
+    const idxProdRid = pColMap['recordid'] ?? -1;
 
     for (let i = 1; i < productRows.length; i++) {
       const r = productRows[i];
@@ -1588,8 +1648,15 @@ export async function loadDataFromGoogleSheets(
       const priceVariance =
         cleanedVariance !== '' && !isNaN(Number(cleanedVariance)) ? Number(cleanedVariance) : undefined;
 
+      const cid = idxProdCid !== -1 && r[idxProdCid] ? String(r[idxProdCid]).trim() : undefined;
+      const rid = idxProdRid !== -1 && r[idxProdRid] ? String(r[idxProdRid]).trim() : undefined;
+
       parsedSheetProducts.push({
-        id: `prod-${code}`,
+        id: rid || cid || `prod-${code}`,
+        clientId: cid || rid || undefined,
+        updatedAt: idxProdUpd !== -1 && r[idxProdUpd] ? String(r[idxProdUpd]).trim() : undefined,
+        createdBy: idxProdBy !== -1 && r[idxProdBy] ? String(r[idxProdBy]).trim() : undefined,
+        syncStatus: 'synced',
         code,
         name: String(r[1] || code),
         purchaseUnit: String(r[2] || 'Cái'),
@@ -1609,6 +1676,12 @@ export async function loadDataFromGoogleSheets(
   // 9. Parse human-readable Purchases
   const parsedSheetPurchases: PurchaseBill[] = [];
   if (purchaseRows.length > 1) {
+    const purHdr = (purchaseRows[0] || []).map((h) => String(h || '').trim().toLowerCase());
+    const iCid = purHdr.indexOf('clientid');
+    const iUpd = purHdr.indexOf('updatedat');
+    const iBy = purHdr.indexOf('createdby');
+    const iRid = purHdr.indexOf('recordid');
+
     for (let i = 1; i < purchaseRows.length; i++) {
       const r = purchaseRows[i];
       if (!r || !r[0] || !String(r[0]).trim()) continue;
@@ -1633,8 +1706,16 @@ export async function loadDataFromGoogleSheets(
         } catch {}
       }
 
+      const cid = iCid !== -1 && r[iCid] ? String(r[iCid]).trim() : undefined;
+      const rid = iRid !== -1 && r[iRid] ? String(r[iRid]).trim() : undefined;
+      const upd = iUpd !== -1 && r[iUpd] ? String(r[iUpd]).trim() : undefined;
+      const by = iBy !== -1 && r[iBy] ? String(r[iBy]).trim() : undefined;
+
       parsedSheetPurchases.push({
-        id: `pur-${billNo}`,
+        id: rid || cid || `pur-${billNo}`,
+        clientId: cid || rid || undefined,
+        createdBy: by || undefined,
+        syncStatus: 'synced',
         billNo,
         purchaseDate: pDate,
         supplierCode: sCode,
@@ -1648,7 +1729,7 @@ export async function loadDataFromGoogleSheets(
         paymentStatus: pStatus,
         createdById: 'admin-1',
         createdAt: pDate + 'T08:00:00.000Z',
-        updatedAt: pDate + 'T08:00:00.000Z',
+        updatedAt: upd || pDate + 'T08:00:00.000Z',
       });
     }
   }
@@ -1656,13 +1737,25 @@ export async function loadDataFromGoogleSheets(
   // 10. Parse human-readable DebtPayments
   const parsedSheetDebts: DebtPayment[] = [];
   if (debtRows.length > 1) {
+    const dHdr = (debtRows[0] || []).map((h) => String(h || '').trim().toLowerCase());
+    const iCid = dHdr.indexOf('clientid');
+    const iUpd = dHdr.indexOf('updatedat');
+    const iBy = dHdr.indexOf('createdby');
+    const iRid = dHdr.indexOf('recordid');
+
     for (let i = 1; i < debtRows.length; i++) {
       const r = debtRows[i];
       if (!r || !r[0] || !String(r[0]).trim()) continue;
       const code = String(r[0]).trim();
       if (code === 'Mã phiếu') continue;
+      const cid = iCid !== -1 && r[iCid] ? String(r[iCid]).trim() : undefined;
+      const rid = iRid !== -1 && r[iRid] ? String(r[iRid]).trim() : undefined;
       parsedSheetDebts.push({
-        id: `debt-${code}`,
+        id: rid || cid || `debt-${code}`,
+        clientId: cid || rid || undefined,
+        updatedAt: iUpd !== -1 && r[iUpd] ? String(r[iUpd]).trim() : undefined,
+        createdBy: iBy !== -1 && r[iBy] ? String(r[iBy]).trim() : undefined,
+        syncStatus: 'synced',
         code,
         type: (r[1] === 'supplier' || r[1] === 'Chi trả nợ NCC' ? 'supplier' : 'customer') as any,
         entityId: `ent-${r[2] || ''}`,
@@ -1695,44 +1788,38 @@ export async function loadDataFromGoogleSheets(
     const combinedDeleted = mergeDeletedOrders(finalResult.deletedOrders || [], metaDeletedOrders);
     finalResult.deletedOrders = combinedDeleted;
 
-    const hasAuthoritativeJsonOrders =
-      Array.isArray(finalResult.orders) &&
-      (finalResult.orders.length > 0 ||
-        metaObj['totalOrders'] === '0' ||
-        metaObj['serializedBackupChunks'] !== undefined);
+    // Multi-user delta sync rule: LIVE sheet tab rows are the authoritative source when present,
+    // because record-level upserts/deletes modify individual tab rows directly without rewriting
+    // stale serializedBackup_* chunks!
+    const hasDeltaColumns = (rows: string[][]) =>
+      rows.length > 0 && rows[0].some((h) => String(h || '').trim().toLowerCase() === 'clientid');
 
-    if (hasAuthoritativeJsonOrders) {
-      // Tin cậy danh sách orders trong JSON backup (đồng bộ cùng lúc với Metadata) để không hồi sinh dòng cũ còn sót trên sheet
+    const preferLiveOrders = hasDeltaColumns(orderRows) || parsedSheetOrders.length > 0;
+    if (preferLiveOrders && (hasDeltaColumns(orderRows) || orderRows.length > 1)) {
       finalResult.orders = deduplicateOrders(
-        ensureOrdersHaveRootCode(filterDeletedOrders(finalResult.orders || [], combinedDeleted), combinedDeleted),
+        ensureOrdersHaveRootCode(filterDeletedOrders(parsedSheetOrders, combinedDeleted), combinedDeleted),
         combinedDeleted
       );
-    } else if (parsedSheetOrders.length > 0) {
-      finalResult.orders = mergeOrdersByRootCode(
-        finalResult.orders || [],
-        parsedSheetOrders,
-        combinedDeleted
-      );
-    } else {
-      finalResult.orders = ensureOrdersHaveRootCode(
-        filterDeletedOrders(finalResult.orders || [], combinedDeleted),
+    } else if (Array.isArray(finalResult.orders)) {
+      finalResult.orders = deduplicateOrders(
+        ensureOrdersHaveRootCode(filterDeletedOrders(finalResult.orders, combinedDeleted), combinedDeleted),
         combinedDeleted
       );
     }
-    // Also merge other entities if sheet tab has rows but backup was empty
-    if (parsedSheetPurchases.length > 0 && (!finalResult.purchases || finalResult.purchases.length === 0)) {
+
+    if (hasDeltaColumns(purchaseRows) || (parsedSheetPurchases.length > 0 && (!finalResult.purchases || finalResult.purchases.length === 0))) {
       finalResult.purchases = parsedSheetPurchases;
     }
-    if (parsedSheetCustomers.length > 0 && (!finalResult.customers || finalResult.customers.length === 0)) {
+    if (hasDeltaColumns(customerRows) || (parsedSheetCustomers.length > 0 && (!finalResult.customers || finalResult.customers.length === 0))) {
       finalResult.customers = parsedSheetCustomers;
     }
-    if (parsedSheetSuppliers.length > 0 && (!finalResult.suppliers || finalResult.suppliers.length === 0)) {
+    if (hasDeltaColumns(supplierRows) || (parsedSheetSuppliers.length > 0 && (!finalResult.suppliers || finalResult.suppliers.length === 0))) {
       finalResult.suppliers = parsedSheetSuppliers;
     }
-    if (parsedSheetProducts.length > 0 && (!finalResult.products || finalResult.products.length === 0)) {
+    if (hasDeltaColumns(productRows) || (parsedSheetProducts.length > 0 && (!finalResult.products || finalResult.products.length === 0))) {
       finalResult.products = parsedSheetProducts;
     }
-    if (parsedSheetDebts.length > 0 && (!finalResult.debtPayments || finalResult.debtPayments.length === 0)) {
+    if (hasDeltaColumns(debtRows) || (parsedSheetDebts.length > 0 && (!finalResult.debtPayments || finalResult.debtPayments.length === 0))) {
       finalResult.debtPayments = parsedSheetDebts;
     }
   } else {

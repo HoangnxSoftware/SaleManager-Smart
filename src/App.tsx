@@ -16,6 +16,10 @@ import {
   DeviceSession,
   UiTheme,
   InitialSheetLoadStatus,
+  SyncEntityType,
+  SyncAction,
+  SyncQueueOperation,
+  SyncStatus,
 } from './types';
 import {
   loadData,
@@ -30,7 +34,6 @@ import {
   saveUiThemePreference,
 } from './services/storage';
 import {
-  syncDataToGoogleSheets,
   loadDataFromGoogleSheets,
   fetchSpreadsheetMetadata,
   getAccessToken,
@@ -44,6 +47,13 @@ import {
   GoogleDriveConnectionState,
   GoogleDriveConnectionError,
 } from './services/googleDriveSheets';
+import { executeDeltaOperation } from './services/deltaSyncTransport';
+import {
+  stampRecordForSync,
+  mergeAppDataWithServer,
+  syncQueue,
+  SyncQueueSnapshot,
+} from './services/syncEngine';
 import { Navbar } from './components/Navigation/Navbar';
 import { Sidebar, MainTab } from './components/Navigation/Sidebar';
 import { MobileNav } from './components/Navigation/MobileNav';
@@ -62,6 +72,7 @@ import { GoogleSheetsSyncModal } from './components/Common/GoogleSheetsSyncModal
 import { GoogleDriveReconnectModal } from './components/Common/GoogleDriveReconnectModal';
 import { AuditLogModal } from './components/Common/AuditLogModal';
 import { DeviceConflictModal } from './components/Common/DeviceConflictModal';
+import { SyncQueuePanel } from './components/Common/SyncQueuePanel';
 import { AlertTriangle, CloudOff, WifiOff, RefreshCw } from 'lucide-react';
 import {
   resequenceOrders,
@@ -175,6 +186,13 @@ export default function App() {
   const wasDriveConnectedRef = React.useRef<boolean>(googleConnState.isConnected);
   const latestDataRef = React.useRef<AppData>(data);
   latestDataRef.current = data;
+  const selectedDbIdRef = React.useRef<string>(selectedDbId);
+  selectedDbIdRef.current = selectedDbId;
+  const currentUserRef = React.useRef<AppUser | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const [syncQueueSnap, setSyncQueueSnap] = useState<SyncQueueSnapshot>(() =>
+    syncQueue.getSnapshot(selectedDbId)
+  );
 
   const hasGoogleToken = googleConnState.isConnected;
   const needsInitialSheetLoad = !data.isDemo && Boolean(data.spreadsheetId);
@@ -186,6 +204,149 @@ export default function App() {
   const isPushSyncBlocked = needsInitialSheetLoad && !isInitialSheetLoadReady;
   const isPushSyncBlockedRef = React.useRef(isPushSyncBlocked);
   isPushSyncBlockedRef.current = isPushSyncBlocked;
+
+  // Map SyncEntityType -> AppData collection key
+  const getEntityArrayKey = (
+    entity: SyncEntityType
+  ): 'orders' | 'purchases' | 'customers' | 'suppliers' | 'products' | 'debtPayments' => {
+    switch (entity) {
+      case 'order':
+        return 'orders';
+      case 'purchase':
+        return 'purchases';
+      case 'customer':
+        return 'customers';
+      case 'supplier':
+        return 'suppliers';
+      case 'product':
+        return 'products';
+      case 'debtPayment':
+        return 'debtPayments';
+    }
+  };
+
+  // Helper: update syncStatus/syncError for a single record in local state
+  const applyRecordSyncStatus = useCallback(
+    (
+      op: SyncQueueOperation,
+      status: SyncStatus,
+      error?: string,
+      serverUpdatedAt?: string
+    ) => {
+      if (op.action === 'delete') return;
+      const key = getEntityArrayKey(op.entity);
+      setData((prev) => {
+        if (op.databaseId && prev.databaseId && op.databaseId !== prev.databaseId) {
+          return prev;
+        }
+        const list = (prev[key] || []) as any[];
+        let changed = false;
+        const nextList = list.map((rec) => {
+          const matchClient = op.clientId && rec.clientId && rec.clientId === op.clientId;
+          const matchId = op.recordId && rec.id === op.recordId;
+          if (matchClient || matchId) {
+            changed = true;
+            return {
+              ...rec,
+              syncStatus: status,
+              syncError: error,
+              ...(serverUpdatedAt && status === 'synced' ? { lastServerSyncedAt: serverUpdatedAt } : {}),
+            };
+          }
+          return rec;
+        });
+        if (!changed) return prev;
+        const updated: AppData = {
+          ...prev,
+          [key]: nextList,
+          ...(status === 'synced'
+            ? {
+                lastSyncedAt: serverUpdatedAt || new Date().toISOString(),
+                syncSource: 'google_drive' as const,
+              }
+            : {}),
+        };
+        return updated;
+      });
+    },
+    []
+  );
+
+  // Configure and hydrate the single sequential delta sync queue worker
+  useEffect(() => {
+    syncQueue.configure({
+      canRun: () => {
+        const cur = latestDataRef.current;
+        if (!cur || cur.isDemo) return false;
+        if (isPushSyncBlockedRef.current) return false;
+        const hasAppsScript = Boolean(cur.settings?.appsScriptUrl?.trim());
+        const hasSheets = Boolean(cur.spreadsheetId);
+        return hasAppsScript || hasSheets;
+      },
+      executor: async (op) => {
+        const cur = latestDataRef.current;
+        const token = await getAccessToken();
+        return executeDeltaOperation(op, cur.settings, token, cur.spreadsheetId);
+      },
+      onOpStatusChange: (op, status, error) => {
+        applyRecordSyncStatus(op, status, error);
+      },
+      onOpSynced: (op, serverUpdatedAt) => {
+        applyRecordSyncStatus(op, 'synced', undefined, serverUpdatedAt);
+      },
+    });
+
+    void syncQueue.hydrate(selectedDbId).then(() => {
+      setSyncQueueSnap(syncQueue.getSnapshot(selectedDbId));
+    });
+  }, [applyRecordSyncStatus]);
+
+  useEffect(() => {
+    const unsub = syncQueue.subscribe((snap) => {
+      setSyncQueueSnap(snap);
+      const pending = snap.pendingCount + snap.syncingCount + snap.failedCount;
+      setHasPendingSync(pending > 0);
+      setIsAutoSyncing(snap.isProcessing || snap.syncingCount > 0);
+    }, selectedDbId);
+    return unsub;
+  }, [selectedDbId]);
+
+  // Helper: enqueue a single record delta operation (NO full overwrite!)
+  const enqueueDeltaOp = useCallback(
+    (
+      entity: SyncEntityType,
+      action: SyncAction,
+      record: { id: string; clientId?: string; updatedAt?: string; createdBy?: string; [k: string]: any }
+    ) => {
+      const cur = latestDataRef.current;
+      if (cur.isDemo) return;
+      const user = currentUserRef.current;
+      const userLabel = user?.email || user?.fullName || user?.username || record.createdBy || 'unknown';
+      const cid = record.clientId || record.id;
+      const updatedAt = record.updatedAt || new Date().toISOString();
+      void syncQueue.enqueue({
+        databaseId: selectedDbIdRef.current,
+        spreadsheetId: cur.spreadsheetId,
+        entity,
+        action,
+        clientId: cid,
+        recordId: record.id,
+        payload: action === 'delete'
+          ? {
+              id: record.id,
+              clientId: cid,
+              rootCode: record.rootCode,
+              orderCode: record.orderCode,
+              billNo: record.billNo,
+              code: record.code,
+            }
+          : record,
+        updatedAt,
+        createdBy: userLabel,
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     const unsubFirebase = initAuth();
@@ -320,39 +481,15 @@ export default function App() {
             }
           }
         );
-      } else if (!currentData.isDemo && currentData.spreadsheetId && autoSyncEnabled && !isPushSyncBlockedRef.current) {
-        (async () => {
-          try {
-            const token = await getAccessToken();
-            if (!token || isPushSyncBlockedRef.current) return;
-            setIsAutoSyncing(true);
-            const res = await syncDataToGoogleSheets(
-              currentData,
-              token,
-              currentData.spreadsheetId
-            );
-            setHasPendingSync(false);
-            setData((prev) => {
-              const updated: AppData = {
-                ...prev,
-                spreadsheetId: res.spreadsheetId,
-                lastSyncedAt: res.lastSyncedAt,
-                syncSource: 'google_drive',
-              };
-              saveData(updated, selectedDbId);
-              return updated;
-            });
-            setGlobalBanner({
-              type: 'success',
-              message:
-                '✓ Đã kết nối lại Google Drive và tiếp tục đồng bộ dữ liệu lên Google Sheets thành công!',
-            });
-          } catch (err) {
-            console.debug('Resume sync after Google Drive reconnect failed:', err);
-          } finally {
-            setIsAutoSyncing(false);
-          }
-        })();
+      } else if (!currentData.isDemo && (currentData.spreadsheetId || currentData.settings?.appsScriptUrl) && autoSyncEnabled && !isPushSyncBlockedRef.current) {
+        // Safely flush queued delta operations instead of overwriting the whole spreadsheet
+        void syncQueue.kick().then(() => {
+          setGlobalBanner({
+            type: 'success',
+            message:
+              '✓ Đã kết nối lại Google Drive và tiếp tục đẩy hàng đợi thay đổi (delta) lên Google Sheets!',
+          });
+        });
       } else {
         setGlobalBanner({
           type: 'success',
@@ -553,6 +690,7 @@ export default function App() {
           return null;
         }
 
+        const pendingOps = syncQueue.getOps(dbId);
         const isBrandNewBlankRemoteSheet =
           !freshData.lastSyncedAt &&
           !freshData.settings.taxCode &&
@@ -562,19 +700,14 @@ export default function App() {
           freshData.purchases.length === 0 &&
           freshData.users.length <= 1;
 
-        const mergedDeleted = mergeDeletedOrders(loaded.deletedOrders, freshData.deletedOrders);
-        const hasUnpushedDeletes =
-          (loaded.deletedOrders?.length || 0) > 0 &&
-          mergedDeleted.length > (freshData.deletedOrders?.length || 0);
-        if (hasUnpushedDeletes) {
-          immediateSyncRequestedRef.current = true;
-        }
-
-        const reconciledOrders = reconcileRemoteOrdersWithLocal(
-          loaded.orders,
-          freshData.orders,
-          mergedDeleted,
-          loaded.lastSyncedAt
+        const baseMerged = mergeAppDataWithServer(
+          freshData,
+          {
+            ...loaded,
+            databaseId: dbId,
+            spreadsheetId: targetSpreadsheetId,
+          },
+          pendingOps
         );
 
         const resolvedUsers =
@@ -585,7 +718,9 @@ export default function App() {
             : loaded.users;
 
         const resolvedSettings =
-          isBrandNewBlankRemoteSheet && loaded.settings.taxCode ? loaded.settings : freshData.settings;
+          isBrandNewBlankRemoteSheet && loaded.settings.taxCode
+            ? { ...loaded.settings, appsScriptUrl: loaded.settings.appsScriptUrl, appsScriptSecret: loaded.settings.appsScriptSecret }
+            : baseMerged.settings;
 
         let mergedAuditLogs = freshData.auditLogs || loaded.auditLogs || [];
         if (options?.loginUser && loaded.auditLogs && loaded.auditLogs.length > 0) {
@@ -597,21 +732,19 @@ export default function App() {
         }
 
         const mergedData: AppData = {
-          ...freshData,
+          ...baseMerged,
           databaseId: dbId,
           databaseName: freshData.databaseName || loaded.databaseName || profile?.name,
           spreadsheetId: targetSpreadsheetId,
           settings: resolvedSettings,
           users: resolvedUsers,
-          orders: reconciledOrders,
-          deletedOrders: mergedDeleted,
           activeSessions: options?.loginUser
             ? registerOrUpdateDeviceSession(options.loginUser, freshData.activeSessions).updatedSessions
             : freshData.activeSessions || loaded.activeSessions,
           auditLogs: mergedAuditLogs,
         };
 
-        skipNextAutoPushRef.current = !hasUnpushedDeletes;
+        skipNextAutoPushRef.current = true;
         setData(mergedData);
         saveData(mergedData, dbId);
         setInitialSheetLoadStatus('loaded');
@@ -779,61 +912,66 @@ export default function App() {
       return;
     }
 
+    const isExisting = Boolean(existingOrder);
+    const curData = latestDataRef.current;
+    const deletedListSync = curData.deletedOrders || [];
+    const existingIdxSync = curData.orders.findIndex(
+      (o) =>
+        o.id === newOrder.id ||
+        (newOrder.clientId && o.clientId && o.clientId === newOrder.clientId) ||
+        ((!o.id || !newOrder.id) &&
+          newOrder.rootCode &&
+          o.rootCode &&
+          o.rootCode.trim().toUpperCase() === newOrder.rootCode.trim().toUpperCase())
+    );
+    let stampedOrder = stampRecordForSync(
+      newOrder,
+      existingIdxSync !== -1 ? curData.orders[existingIdxSync] : existingOrder,
+      currentUser,
+      { isNew: existingIdxSync === -1 }
+    );
+    const usedRootSetSync = new Set<string>([
+      ...(deletedListSync.map((d) => d.rootCode?.trim().toUpperCase()).filter(Boolean) as string[]),
+      ...(curData.orders
+        .filter((_, idx) => idx !== existingIdxSync)
+        .map((o) => o.rootCode?.trim().toUpperCase())
+        .filter(Boolean) as string[]),
+    ]);
+    const currentRootUpperSync = stampedOrder.rootCode?.trim().toUpperCase();
+    if (!currentRootUpperSync || (existingIdxSync === -1 && usedRootSetSync.has(currentRootUpperSync))) {
+      stampedOrder = {
+        ...stampedOrder,
+        rootCode: generateNextRootCode(
+          curData.orders,
+          deletedListSync,
+          stampedOrder.createdAt || stampedOrder.orderDate
+        ),
+      };
+    }
+
     setData((prev) => {
       const deletedList = prev.deletedOrders || [];
-      // Chỉ khớp đơn đã có theo đúng ID (tránh trường hợp trùng rootCode ghi đè nhầm đơn khác)
       const existingIdx = prev.orders.findIndex(
         (o) =>
-          o.id === newOrder.id ||
-          ((!o.id || !newOrder.id) &&
-            newOrder.rootCode &&
-            o.rootCode &&
-            o.rootCode.trim().toUpperCase() === newOrder.rootCode.trim().toUpperCase())
+          o.id === stampedOrder.id ||
+          (stampedOrder.clientId && o.clientId && o.clientId === stampedOrder.clientId)
       );
-
-      let orderToSave = newOrder;
-      const usedRootSet = new Set<string>([
-        ...(deletedList.map((d) => d.rootCode?.trim().toUpperCase()).filter(Boolean) as string[]),
-        ...(prev.orders
-          .filter((_, idx) => idx !== existingIdx)
-          .map((o) => o.rootCode?.trim().toUpperCase())
-          .filter(Boolean) as string[]),
-      ]);
-
-      const currentRootUpper = orderToSave.rootCode?.trim().toUpperCase();
-      if (!currentRootUpper || (existingIdx === -1 && usedRootSet.has(currentRootUpper))) {
-        orderToSave = {
-          ...orderToSave,
-          rootCode: generateNextRootCode(
-            prev.orders,
-            deletedList,
-            orderToSave.createdAt || orderToSave.orderDate
-          ),
-        };
-      }
-
-      let updatedOrders: Order[];
-      if (existingIdx !== -1) {
-        // Cập nhật đơn hàng đã có trong danh sách
-        updatedOrders = prev.orders.map((o, idx) => (idx === existingIdx ? orderToSave : o));
-      } else {
-        // Thêm đơn hàng mới
-        updatedOrders = [orderToSave, ...prev.orders];
-      }
-
-      // Khử trùng tuyệt đối: 1 mã gốc chỉ có duy nhất 1 đơn hàng
+      const updatedOrders =
+        existingIdx !== -1
+          ? prev.orders.map((o, idx) => (idx === existingIdx ? stampedOrder : o))
+          : [stampedOrder, ...prev.orders];
       const cleanOrders = deduplicateOrders(
         ensureOrdersHaveRootCode(updatedOrders, deletedList),
         deletedList
       );
-
       return {
         ...prev,
         orders: cleanOrders,
       };
     });
 
-    const isExisting = Boolean(existingOrder);
+    enqueueDeltaOp('order', isExisting ? 'update' : 'create', stampedOrder);
+
     logUserAction(
       isExisting ? 'update' : 'create',
       'order',
@@ -863,50 +1001,59 @@ export default function App() {
       return;
     }
 
+    const cur = latestDataRef.current;
+    const deletedListSync = cur.deletedOrders || [];
+    const existingById = new Map(cur.orders.map((o) => [o.id, o]));
+    const usedRootSet = new Set<string>([
+      ...(deletedListSync.map((d) => d.rootCode?.trim().toUpperCase()).filter(Boolean) as string[]),
+      ...(cur.orders.map((o) => o.rootCode?.trim().toUpperCase()).filter(Boolean) as string[]),
+    ]);
+    const normalizedIncoming: Order[] = [];
+    const stampedBatch: Array<{ action: SyncAction; order: Order }> = [];
+
+    for (const incoming of allowedOrders) {
+      const existingOrd = existingById.get(incoming.id);
+      const isExisting = Boolean(existingOrd);
+      const incRootUpper = incoming.rootCode?.trim().toUpperCase();
+      let nextOrd = stampRecordForSync(incoming, existingOrd, currentUser, { isNew: !isExisting });
+      if (!isExisting && (!incRootUpper || usedRootSet.has(incRootUpper))) {
+        const freshRoot = generateNextRootCode(
+          [...cur.orders, ...normalizedIncoming],
+          deletedListSync,
+          nextOrd.createdAt || nextOrd.orderDate
+        );
+        usedRootSet.add(freshRoot.toUpperCase());
+        const orderCodeWasRoot = Boolean(
+          incRootUpper && nextOrd.orderCode?.trim().toUpperCase() === incRootUpper
+        );
+        nextOrd = {
+          ...nextOrd,
+          rootCode: freshRoot,
+          orderCode: orderCodeWasRoot ? freshRoot : nextOrd.orderCode,
+        };
+      } else if (incRootUpper) {
+        usedRootSet.add(incRootUpper);
+      }
+      normalizedIncoming.push(nextOrd);
+      stampedBatch.push({ action: isExisting ? 'update' : 'create', order: nextOrd });
+    }
+
     setData((prev) => {
       const deletedList = prev.deletedOrders || [];
-      const existingIdSet = new Set(prev.orders.map((o) => o.id));
-      const usedRootSet = new Set<string>([
-        ...(deletedList.map((d) => d.rootCode?.trim().toUpperCase()).filter(Boolean) as string[]),
-        ...(prev.orders.map((o) => o.rootCode?.trim().toUpperCase()).filter(Boolean) as string[]),
-      ]);
-
-      const normalizedIncoming: Order[] = [];
-      for (const incoming of allowedOrders) {
-        const isExisting = existingIdSet.has(incoming.id);
-        const incRootUpper = incoming.rootCode?.trim().toUpperCase();
-        if (!isExisting && (!incRootUpper || usedRootSet.has(incRootUpper))) {
-          const freshRoot = generateNextRootCode(
-            [...prev.orders, ...normalizedIncoming],
-            deletedList,
-            incoming.createdAt || incoming.orderDate
-          );
-          usedRootSet.add(freshRoot.toUpperCase());
-          const orderCodeWasRoot = Boolean(
-            incRootUpper && incoming.orderCode?.trim().toUpperCase() === incRootUpper
-          );
-          normalizedIncoming.push({
-            ...incoming,
-            rootCode: freshRoot,
-            orderCode: orderCodeWasRoot ? freshRoot : incoming.orderCode,
-          });
-        } else {
-          if (incRootUpper) usedRootSet.add(incRootUpper);
-          normalizedIncoming.push(incoming);
-        }
-      }
-
       const combined = [...normalizedIncoming, ...prev.orders];
       const cleanOrders = deduplicateOrders(
         ensureOrdersHaveRootCode(combined, deletedList),
         deletedList
       );
-
       return {
         ...prev,
         orders: cleanOrders,
       };
     });
+
+    for (const item of stampedBatch) {
+      enqueueDeltaOp('order', item.action, item.order);
+    }
 
     logUserAction(
       'import_excel',
@@ -965,6 +1112,15 @@ export default function App() {
       };
     });
 
+    if (deletedOrder) {
+      enqueueDeltaOp('order', 'delete', {
+        ...deletedOrder,
+        updatedAt: nowIso,
+      });
+    } else {
+      enqueueDeltaOp('order', 'delete', { id: orderId, clientId: orderId, updatedAt: nowIso });
+    }
+
     logUserAction(
       'delete',
       'order',
@@ -986,11 +1142,12 @@ export default function App() {
     }
 
     const nowIso = new Date().toISOString();
+    const targetIdSet = new Set(orderIds);
+    const toDelete = data.orders.filter((o) => targetIdSet.has(o.id));
     immediateSyncRequestedRef.current = true;
 
     setData((prev) => {
       const ensuredPrev = ensureOrdersHaveRootCode(prev.orders, prev.deletedOrders || []);
-      const targetIdSet = new Set(orderIds);
       const newTombstones: DeletedOrderRecord[] = ensuredPrev
         .filter((o) => targetIdSet.has(o.id))
         .map((o) => ({
@@ -1014,6 +1171,10 @@ export default function App() {
       };
     });
 
+    for (const ord of toDelete) {
+      enqueueDeltaOp('order', 'delete', { ...ord, updatedAt: nowIso });
+    }
+
     logUserAction(
       'delete',
       'order',
@@ -1023,17 +1184,30 @@ export default function App() {
   };
 
   const handleResequenceOrders = () => {
-    setData((prev) => {
-      const rules =
-        prev.settings.orderCodeRules && prev.settings.orderCodeRules.length > 0
-          ? prev.settings.orderCodeRules
-          : DEFAULT_ORDER_CODE_RULES;
-      const resequenced = resequenceOrders(prev.orders, rules);
-      return {
-        ...prev,
-        orders: resequenced,
-      };
+    const cur = latestDataRef.current;
+    const rules =
+      cur.settings.orderCodeRules && cur.settings.orderCodeRules.length > 0
+        ? cur.settings.orderCodeRules
+        : DEFAULT_ORDER_CODE_RULES;
+    const changedOrders: Order[] = [];
+    const resequenced = resequenceOrders(cur.orders, rules).map((ord) => {
+      const old = cur.orders.find((p) => p.id === ord.id);
+      if (old && old.orderCode !== ord.orderCode) {
+        const stamped = stampRecordForSync(ord, old, currentUser);
+        changedOrders.push(stamped);
+        return stamped;
+      }
+      return ord;
     });
+
+    setData((prev) => ({
+      ...prev,
+      orders: resequenced,
+    }));
+
+    for (const ord of changedOrders) {
+      enqueueDeltaOp('order', 'update', ord);
+    }
 
     logUserAction(
       'update',
@@ -1045,15 +1219,38 @@ export default function App() {
 
   // Customer Handlers
   const handleSaveCustomer = (customer: Customer) => {
-    const isExisting = data.customers.some((c) => c.id === customer.id);
+    const cur = latestDataRef.current;
+    const existing = cur.customers.find((c) => c.id === customer.id);
+    const isExisting = Boolean(existing);
+    const stampedCustomer = stampRecordForSync(customer, existing, currentUser, { isNew: !isExisting });
+
+    let stampedSupplier: Supplier | null = null;
+    let supplierAction: SyncAction = 'create';
+    if (stampedCustomer.isSupplier) {
+      const res = syncCustomersIntoSuppliers([stampedCustomer], cur.suppliers);
+      const prevSupIds = new Set(cur.suppliers.map((s) => s.id));
+      const changedSup = res.suppliers.find(
+        (s) => !prevSupIds.has(s.id) || cur.suppliers.find((ps) => ps.id === s.id) !== s
+      );
+      if (changedSup) {
+        const prevSup = cur.suppliers.find((ps) => ps.id === changedSup.id);
+        supplierAction = prevSup ? 'update' : 'create';
+        stampedSupplier = stampRecordForSync(changedSup, prevSup, currentUser, { isNew: !prevSup });
+      }
+    }
+
     setData((prev) => {
-      const exists = prev.customers.some((c) => c.id === customer.id);
+      const exists = prev.customers.some((c) => c.id === stampedCustomer.id);
       const nextCustomers = exists
-        ? prev.customers.map((c) => (c.id === customer.id ? customer : c))
-        : [...prev.customers, customer];
-      const { suppliers: nextSuppliers } = customer.isSupplier
-        ? syncCustomersIntoSuppliers([customer], prev.suppliers)
-        : { suppliers: prev.suppliers };
+        ? prev.customers.map((c) => (c.id === stampedCustomer.id ? stampedCustomer : c))
+        : [...prev.customers, stampedCustomer];
+      let nextSuppliers = prev.suppliers;
+      if (stampedSupplier) {
+        const supExists = prev.suppliers.some((s) => s.id === stampedSupplier!.id);
+        nextSuppliers = supExists
+          ? prev.suppliers.map((s) => (s.id === stampedSupplier!.id ? stampedSupplier! : s))
+          : [...prev.suppliers, stampedSupplier];
+      }
       return {
         ...prev,
         customers: nextCustomers,
@@ -1061,31 +1258,53 @@ export default function App() {
       };
     });
 
+    enqueueDeltaOp('customer', isExisting ? 'update' : 'create', stampedCustomer);
+    if (stampedSupplier) {
+      enqueueDeltaOp('supplier', supplierAction, stampedSupplier);
+    }
+
     logUserAction(
       isExisting ? 'update' : 'create',
       'customer',
-      customer.name,
-      `${isExisting ? 'Cập nhật' : 'Thêm'} khách hàng: ${customer.name} (Mã: ${customer.code}, MST: ${customer.taxCode || '—'})${customer.isSupplier ? ' [Đồng bộ sang NCC]' : ''}`,
-      customer.id
+      stampedCustomer.name,
+      `${isExisting ? 'Cập nhật' : 'Thêm'} khách hàng: ${stampedCustomer.name} (Mã: ${stampedCustomer.code}, MST: ${stampedCustomer.taxCode || '—'})${stampedCustomer.isSupplier ? ' [Đồng bộ sang NCC]' : ''}`,
+      stampedCustomer.id
     );
   };
 
   const handleBatchUpdateCustomers = (newOrUpdatedCustomers: Customer[]) => {
-    setData((prev) => {
-      const map = new Map<string, Customer>();
-      prev.customers.forEach((c) => map.set(c.id, c));
-      newOrUpdatedCustomers.forEach((c) => map.set(c.id, c));
-      const { suppliers: nextSuppliers } = syncCustomersIntoSuppliers(
-        newOrUpdatedCustomers,
-        prev.suppliers
-      );
-
-      return {
-        ...prev,
-        customers: Array.from(map.values()),
-        suppliers: nextSuppliers,
-      };
+    const cur = latestDataRef.current;
+    const custMap = new Map<string, Customer>();
+    cur.customers.forEach((c) => custMap.set(c.id, c));
+    const custOps: Array<{ action: SyncAction; rec: Customer }> = [];
+    const stampedList = newOrUpdatedCustomers.map((c) => {
+      const ex = custMap.get(c.id);
+      const stamped = stampRecordForSync(c, ex, currentUser, { isNew: !ex });
+      custMap.set(stamped.id, stamped);
+      custOps.push({ action: ex ? 'update' : 'create', rec: stamped });
+      return stamped;
     });
+    const prevSupMap = new Map(cur.suppliers.map((s) => [s.id, s]));
+    const { suppliers: syncedSups } = syncCustomersIntoSuppliers(stampedList, cur.suppliers);
+    const supOps: Array<{ action: SyncAction; rec: Supplier }> = [];
+    const nextSuppliers = syncedSups.map((s) => {
+      const prevS = prevSupMap.get(s.id);
+      if (!prevS || prevS !== s) {
+        const stampedS = stampRecordForSync(s, prevS, currentUser, { isNew: !prevS });
+        supOps.push({ action: prevS ? 'update' : 'create', rec: stampedS });
+        return stampedS;
+      }
+      return s;
+    });
+
+    setData((prev) => ({
+      ...prev,
+      customers: Array.from(custMap.values()),
+      suppliers: nextSuppliers,
+    }));
+
+    for (const op of custOps) enqueueDeltaOp('customer', op.action, op.rec);
+    for (const op of supOps) enqueueDeltaOp('supplier', op.action, op.rec);
 
     logUserAction(
       'import_excel',
@@ -1097,10 +1316,13 @@ export default function App() {
 
   const handleDeleteCustomer = (customerId: string) => {
     const cust = data.customers.find((c) => c.id === customerId);
+    const nowIso = new Date().toISOString();
     setData((prev) => ({
       ...prev,
       customers: prev.customers.filter((c) => c.id !== customerId),
     }));
+
+    enqueueDeltaOp('customer', 'delete', cust ? { ...cust, updatedAt: nowIso } : { id: customerId, clientId: customerId, updatedAt: nowIso });
 
     logUserAction(
       'delete',
@@ -1113,37 +1335,48 @@ export default function App() {
 
   // Inventory & Purchase Handlers
   const handleSavePurchase = (bill: PurchaseBill) => {
-    const isExisting = data.purchases.some((b) => b.id === bill.id);
+    const existing = data.purchases.find((b) => b.id === bill.id);
+    const isExisting = Boolean(existing);
+    const stamped = stampRecordForSync(bill, existing, currentUser, { isNew: !isExisting });
     setData((prev) => {
-      const exists = prev.purchases.some((b) => b.id === bill.id);
+      const exists = prev.purchases.some((b) => b.id === stamped.id);
       return {
         ...prev,
         purchases: exists
-          ? prev.purchases.map((b) => (b.id === bill.id ? bill : b))
-          : [bill, ...prev.purchases],
+          ? prev.purchases.map((b) => (b.id === stamped.id ? stamped : b))
+          : [stamped, ...prev.purchases],
       };
     });
+
+    enqueueDeltaOp('purchase', isExisting ? 'update' : 'create', stamped);
 
     logUserAction(
       isExisting ? 'update' : 'create',
       'purchase',
-      bill.billNo,
-      `${isExisting ? 'Cập nhật' : 'Tạo mới'} phiếu nhập hàng ${bill.billNo} - NCC: ${bill.supplierName} - Tổng tiền: ${bill.totalAmount.toLocaleString('vi-VN')} đ`,
-      bill.id
+      stamped.billNo,
+      `${isExisting ? 'Cập nhật' : 'Tạo mới'} phiếu nhập hàng ${stamped.billNo} - NCC: ${stamped.supplierName} - Tổng tiền: ${stamped.totalAmount.toLocaleString('vi-VN')} đ`,
+      stamped.id
     );
   };
 
   const handleBatchUpdatePurchases = (bills: PurchaseBill[]) => {
-    setData((prev) => {
-      const map = new Map<string, PurchaseBill>();
-      prev.purchases.forEach((p) => map.set(p.id, p));
-      bills.forEach((p) => map.set(p.id, p));
-
-      return {
-        ...prev,
-        purchases: Array.from(map.values()),
-      };
+    const cur = latestDataRef.current;
+    const map = new Map<string, PurchaseBill>();
+    cur.purchases.forEach((p) => map.set(p.id, p));
+    const ops: Array<{ action: SyncAction; rec: PurchaseBill }> = [];
+    bills.forEach((p) => {
+      const ex = map.get(p.id);
+      const stamped = stampRecordForSync(p, ex, currentUser, { isNew: !ex });
+      map.set(stamped.id, stamped);
+      ops.push({ action: ex ? 'update' : 'create', rec: stamped });
     });
+
+    setData((prev) => ({
+      ...prev,
+      purchases: Array.from(map.values()),
+    }));
+
+    for (const op of ops) enqueueDeltaOp('purchase', op.action, op.rec);
 
     logUserAction(
       'import',
@@ -1155,10 +1388,13 @@ export default function App() {
 
   const handleDeletePurchase = (billId: string) => {
     const bill = data.purchases.find((b) => b.id === billId);
+    const nowIso = new Date().toISOString();
     setData((prev) => ({
       ...prev,
       purchases: prev.purchases.filter((b) => b.id !== billId),
     }));
+
+    enqueueDeltaOp('purchase', 'delete', bill ? { ...bill, updatedAt: nowIso } : { id: billId, clientId: billId, updatedAt: nowIso });
 
     logUserAction(
       'delete',
@@ -1173,10 +1409,15 @@ export default function App() {
     if (!billIds || billIds.length === 0) return;
     const idSet = new Set(billIds);
     const deletedBills = data.purchases.filter((b) => idSet.has(b.id));
+    const nowIso = new Date().toISOString();
     setData((prev) => ({
       ...prev,
       purchases: prev.purchases.filter((b) => !idSet.has(b.id)),
     }));
+
+    for (const b of deletedBills) {
+      enqueueDeltaOp('purchase', 'delete', { ...b, updatedAt: nowIso });
+    }
 
     logUserAction(
       'delete',
@@ -1188,37 +1429,48 @@ export default function App() {
 
   // Supplier Handlers
   const handleSaveSupplier = (supplier: Supplier) => {
-    const isExisting = data.suppliers.some((s) => s.id === supplier.id);
+    const existing = data.suppliers.find((s) => s.id === supplier.id);
+    const isExisting = Boolean(existing);
+    const stamped = stampRecordForSync(supplier, existing, currentUser, { isNew: !isExisting });
     setData((prev) => {
-      const exists = prev.suppliers.some((s) => s.id === supplier.id);
+      const exists = prev.suppliers.some((s) => s.id === stamped.id);
       return {
         ...prev,
         suppliers: exists
-          ? prev.suppliers.map((s) => (s.id === supplier.id ? supplier : s))
-          : [...prev.suppliers, supplier],
+          ? prev.suppliers.map((s) => (s.id === stamped.id ? stamped : s))
+          : [...prev.suppliers, stamped],
       };
     });
+
+    enqueueDeltaOp('supplier', isExisting ? 'update' : 'create', stamped);
 
     logUserAction(
       isExisting ? 'update' : 'create',
       'supplier',
-      supplier.name,
-      `${isExisting ? 'Cập nhật' : 'Thêm'} đơn vị cung cấp: ${supplier.name} (Mã: ${supplier.code}, MST: ${supplier.taxCode || '—'})`,
-      supplier.id
+      stamped.name,
+      `${isExisting ? 'Cập nhật' : 'Thêm'} đơn vị cung cấp: ${stamped.name} (Mã: ${stamped.code}, MST: ${stamped.taxCode || '—'})`,
+      stamped.id
     );
   };
 
   const handleBatchUpdateSuppliers = (newOrUpdatedSuppliers: Supplier[]) => {
-    setData((prev) => {
-      const map = new Map<string, Supplier>();
-      prev.suppliers.forEach((s) => map.set(s.id, s));
-      newOrUpdatedSuppliers.forEach((s) => map.set(s.id, s));
-
-      return {
-        ...prev,
-        suppliers: Array.from(map.values()),
-      };
+    const cur = latestDataRef.current;
+    const map = new Map<string, Supplier>();
+    cur.suppliers.forEach((s) => map.set(s.id, s));
+    const ops: Array<{ action: SyncAction; rec: Supplier }> = [];
+    newOrUpdatedSuppliers.forEach((s) => {
+      const ex = map.get(s.id);
+      const stamped = stampRecordForSync(s, ex, currentUser, { isNew: !ex });
+      map.set(stamped.id, stamped);
+      ops.push({ action: ex ? 'update' : 'create', rec: stamped });
     });
+
+    setData((prev) => ({
+      ...prev,
+      suppliers: Array.from(map.values()),
+    }));
+
+    for (const op of ops) enqueueDeltaOp('supplier', op.action, op.rec);
 
     logUserAction(
       'import_excel',
@@ -1230,10 +1482,13 @@ export default function App() {
 
   const handleDeleteSupplier = (supplierId: string) => {
     const sup = data.suppliers.find((s) => s.id === supplierId);
+    const nowIso = new Date().toISOString();
     setData((prev) => ({
       ...prev,
       suppliers: prev.suppliers.filter((s) => s.id !== supplierId),
     }));
+
+    enqueueDeltaOp('supplier', 'delete', sup ? { ...sup, updatedAt: nowIso } : { id: supplierId, clientId: supplierId, updatedAt: nowIso });
 
     logUserAction(
       'delete',
@@ -1248,11 +1503,16 @@ export default function App() {
     if (!supplierIds || supplierIds.length === 0) return;
     const idSet = new Set(supplierIds);
     const deletedSuppliers = data.suppliers.filter((s) => idSet.has(s.id));
+    const nowIso = new Date().toISOString();
 
     setData((prev) => ({
       ...prev,
       suppliers: prev.suppliers.filter((s) => !idSet.has(s.id)),
     }));
+
+    for (const s of deletedSuppliers) {
+      enqueueDeltaOp('supplier', 'delete', { ...s, updatedAt: nowIso });
+    }
 
     logUserAction(
       'delete',
@@ -1267,37 +1527,48 @@ export default function App() {
 
   // Product Handlers
   const handleSaveProduct = (product: Product) => {
-    const isExisting = data.products.some((p) => p.id === product.id);
+    const existing = data.products.find((p) => p.id === product.id);
+    const isExisting = Boolean(existing);
+    const stamped = stampRecordForSync(product, existing, currentUser, { isNew: !isExisting });
     setData((prev) => {
-      const exists = prev.products.some((p) => p.id === product.id);
+      const exists = prev.products.some((p) => p.id === stamped.id);
       return {
         ...prev,
         products: exists
-          ? prev.products.map((p) => (p.id === product.id ? product : p))
-          : [...prev.products, product],
+          ? prev.products.map((p) => (p.id === stamped.id ? stamped : p))
+          : [...prev.products, stamped],
       };
     });
+
+    enqueueDeltaOp('product', isExisting ? 'update' : 'create', stamped);
 
     logUserAction(
       isExisting ? 'update' : 'create',
       'product',
-      product.name,
-      `${isExisting ? 'Cập nhật' : 'Thêm'} sản phẩm: ${product.name} (Mã: ${product.code}, ĐVT: ${product.saleUnit})`,
-      product.id
+      stamped.name,
+      `${isExisting ? 'Cập nhật' : 'Thêm'} sản phẩm: ${stamped.name} (Mã: ${stamped.code}, ĐVT: ${stamped.saleUnit})`,
+      stamped.id
     );
   };
 
   const handleBatchUpdateProducts = (products: Product[]) => {
-    setData((prev) => {
-      const map = new Map<string, Product>();
-      prev.products.forEach((p) => map.set(p.id, p));
-      products.forEach((p) => map.set(p.id, p));
-
-      return {
-        ...prev,
-        products: Array.from(map.values()),
-      };
+    const cur = latestDataRef.current;
+    const map = new Map<string, Product>();
+    cur.products.forEach((p) => map.set(p.id, p));
+    const ops: Array<{ action: SyncAction; rec: Product }> = [];
+    products.forEach((p) => {
+      const ex = map.get(p.id);
+      const stamped = stampRecordForSync(p, ex, currentUser, { isNew: !ex });
+      map.set(stamped.id, stamped);
+      ops.push({ action: ex ? 'update' : 'create', rec: stamped });
     });
+
+    setData((prev) => ({
+      ...prev,
+      products: Array.from(map.values()),
+    }));
+
+    for (const op of ops) enqueueDeltaOp('product', op.action, op.rec);
 
     logUserAction(
       'import_excel',
@@ -1309,10 +1580,13 @@ export default function App() {
 
   const handleDeleteProduct = (productId: string) => {
     const prod = data.products.find((p) => p.id === productId);
+    const nowIso = new Date().toISOString();
     setData((prev) => ({
       ...prev,
       products: prev.products.filter((p) => p.id !== productId),
     }));
+
+    enqueueDeltaOp('product', 'delete', prod ? { ...prod, updatedAt: nowIso } : { id: productId, clientId: productId, updatedAt: nowIso });
 
     logUserAction(
       'delete',
@@ -1325,26 +1599,32 @@ export default function App() {
 
   // Debt Payment Handlers
   const handleSaveDebtPayment = (payment: DebtPayment) => {
+    const stamped = stampRecordForSync(payment, null, currentUser, { isNew: true });
     setData((prev) => ({
       ...prev,
-      debtPayments: [payment, ...prev.debtPayments],
+      debtPayments: [stamped, ...prev.debtPayments],
     }));
+
+    enqueueDeltaOp('debtPayment', 'create', stamped);
 
     logUserAction(
       'create',
       'debt_payment',
-      payment.code,
-      `Ghi nhận thanh toán công nợ ${payment.code} (${payment.type === 'customer' ? 'Khách hàng' : 'Nhà cung cấp'}: ${payment.entityName}, Số tiền: ${payment.amount.toLocaleString('vi-VN')} đ)`,
-      payment.id
+      stamped.code,
+      `Ghi nhận thanh toán công nợ ${stamped.code} (${stamped.type === 'customer' ? 'Khách hàng' : 'Nhà cung cấp'}: ${stamped.entityName}, Số tiền: ${stamped.amount.toLocaleString('vi-VN')} đ)`,
+      stamped.id
     );
   };
 
   const handleDeleteDebtPayment = (paymentId: string) => {
     const pay = data.debtPayments.find((p) => p.id === paymentId);
+    const nowIso = new Date().toISOString();
     setData((prev) => ({
       ...prev,
       debtPayments: prev.debtPayments.filter((p) => p.id !== paymentId),
     }));
+
+    enqueueDeltaOp('debtPayment', 'delete', pay ? { ...pay, updatedAt: nowIso } : { id: paymentId, clientId: paymentId, updatedAt: nowIso });
 
     logUserAction(
       'delete',
@@ -1356,10 +1636,14 @@ export default function App() {
   };
 
   const handleBatchUpdateDebtPayments = (newPayments: DebtPayment[]) => {
+    const stampedList = newPayments.map((p) => stampRecordForSync(p, null, currentUser, { isNew: true }));
     setData((prev) => ({
       ...prev,
-      debtPayments: [...newPayments, ...prev.debtPayments],
+      debtPayments: [...stampedList, ...prev.debtPayments],
     }));
+    for (const p of stampedList) {
+      enqueueDeltaOp('debtPayment', 'create', p);
+    }
   };
 
   // User Handlers
@@ -1434,89 +1718,34 @@ export default function App() {
     });
   };
 
-  // Direction 1: Auto-sync on local changes (orders, deletedOrders, customers, purchases, suppliers, products, debts)
+  // Direction 1 (Multi-user safe): Flush queued delta operations sequentially when online/connected.
+  // STRICT RULE: ZERO full-sheet overwrite! Only per-record ops in `syncQueue` are sent.
   const isInitialMount = React.useRef(true);
-  const autoSyncTimerRef = React.useRef<any>(null);
 
   useEffect(() => {
-    // Skip auto-push on initial load or immediately after pulling from Google Sheets / local storage
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
-
-    if (skipNextAutoPushRef.current) {
-      skipNextAutoPushRef.current = false;
+    if (!autoSyncEnabled || data.isDemo || !currentUser || isPushSyncBlocked) {
       return;
     }
-
-    if (!autoSyncEnabled || data.isDemo || !currentUser || !data.spreadsheetId || isPushSyncBlocked) {
-      immediateSyncRequestedRef.current = false;
-      return;
+    const hasEndpoint = Boolean(data.settings?.appsScriptUrl?.trim()) || (googleConnState.isConnected && Boolean(data.spreadsheetId));
+    if (hasEndpoint) {
+      void syncQueue.kick();
     }
-
-    setHasPendingSync(true);
-
-    if (autoSyncTimerRef.current) {
-      clearTimeout(autoSyncTimerRef.current);
-    }
-
-    const debounceMs = immediateSyncRequestedRef.current ? 300 : 4500;
-    immediateSyncRequestedRef.current = false;
-
-    // Push changes to Google Sheets (fast 300ms for deletions, 4.5s debounce for normal edits)
-    autoSyncTimerRef.current = setTimeout(async () => {
-      try {
-        if (isPushSyncBlockedRef.current) {
-          return;
-        }
-        const token = await getAccessToken();
-        if (!token || !googleConnState.isConnected) {
-          setHasPendingSync(true);
-          return;
-        }
-
-        setIsAutoSyncing(true);
-        const res = await syncDataToGoogleSheets(data, token, data.spreadsheetId);
-        setHasPendingSync(false);
-        setData((prev) => ({
-          ...prev,
-          spreadsheetId: res.spreadsheetId,
-          lastSyncedAt: res.lastSyncedAt,
-          syncSource: 'google_drive',
-        }));
-      } catch (err: any) {
-        if (err instanceof GoogleDriveConnectionError) {
-          setHasPendingSync(true);
-        }
-        console.debug('Background auto-sync push error:', err);
-      } finally {
-        setIsAutoSyncing(false);
-      }
-    }, debounceMs);
-
-    return () => {
-      if (autoSyncTimerRef.current) {
-        clearTimeout(autoSyncTimerRef.current);
-      }
-    };
   }, [
-    data.orders,
-    data.deletedOrders,
-    data.customers,
-    data.purchases,
-    data.suppliers,
-    data.products,
-    data.debtPayments,
     autoSyncEnabled,
     data.isDemo,
     currentUser,
     data.spreadsheetId,
+    data.settings?.appsScriptUrl,
     googleConnState.isConnected,
     isPushSyncBlocked,
   ]);
 
-  // Direction 2: Multi-device auto-sync (pull remote updates if another device made changes)
+  // Direction 2: Multi-device auto-pull (merges server updates using mergeAppDataWithServer,
+  // STRICTLY preserving all local records with syncStatus in ["pending", "syncing", "failed"])
   useEffect(() => {
     if (!autoSyncEnabled || data.isDemo || !data.spreadsheetId || !currentUser) {
       return;
@@ -1535,31 +1764,18 @@ export default function App() {
         const remoteTime = new Date(meta.lastSyncedAt).getTime();
         const localTime = data.lastSyncedAt ? new Date(data.lastSyncedAt).getTime() : 0;
 
-        // If remote was updated at least 4.5s AFTER our local sync, another device made changes!
-        if (remoteTime > localTime + 4500) {
-          console.log('Detected remote update on Google Sheets from another device. Reloading data...');
+        if (remoteTime > localTime + 3000) {
           const restored = await loadDataFromGoogleSheets(token, data.spreadsheetId!);
           if (restored) {
+            const pendingOps = syncQueue.getOps(selectedDbId);
             setData((prev) => {
-              const mergedDeleted = mergeDeletedOrders(prev.deletedOrders, restored.deletedOrders);
-              const mergedOrders = reconcileRemoteOrdersWithLocal(
-                prev.orders,
-                restored.orders,
-                mergedDeleted,
-                prev.lastSyncedAt
-              );
-              const merged: AppData = {
-                ...restored,
-                orders: mergedOrders,
-                deletedOrders: mergedDeleted,
-                activeSessions: prev.activeSessions,
-              };
+              const merged = mergeAppDataWithServer(restored, prev, pendingOps);
               saveData(merged, selectedDbId);
               return merged;
             });
             setGlobalBanner({
               type: 'success',
-              message: `🔄 Đã tự động đồng bộ dữ liệu mới nhất từ Google Sheets (thiết bị khác) lúc ${new Date(meta.lastSyncedAt).toLocaleTimeString('vi-VN')}!`,
+              message: `🔄 Đã tự động cập nhật dữ liệu mới nhất từ Google Sheets (thiết bị khác) lúc ${new Date(meta.lastSyncedAt).toLocaleTimeString('vi-VN')} (giữ nguyên các bản ghi đang chờ gửi)!`,
             });
           }
         }
@@ -1637,7 +1853,7 @@ export default function App() {
     }
   };
 
-  // 2. Manual Push / Đẩy dữ liệu lên Google Sheets
+  // 2. Manual Push / Đẩy hàng đợi delta (KHÔNG ghi đè toàn bảng!)
   const handleManualPush = async () => {
     if (data.isDemo) {
       setGlobalBanner({
@@ -1658,60 +1874,75 @@ export default function App() {
       return;
     }
 
-    if (!data.spreadsheetId) {
+    if (!data.spreadsheetId && !data.settings?.appsScriptUrl?.trim()) {
       setSyncModalMode('push');
       return;
     }
 
     setIsSyncing(true);
     try {
-      let token = await getAccessToken();
-      if (!token) {
-        const signinRes = await googleSignIn();
-        token = signinRes?.accessToken || null;
+      if (!data.settings?.appsScriptUrl?.trim()) {
+        let token = await getAccessToken();
+        if (!token) {
+          const signinRes = await googleSignIn();
+          token = signinRes?.accessToken || null;
+        }
+        if (!token) {
+          setSyncModalMode('push');
+          setIsSyncing(false);
+          return;
+        }
       }
 
-      if (!token) {
-        setSyncModalMode('push');
-        setIsSyncing(false);
-        return;
-      }
+      // Enqueue any locally unsynced records missing from syncQueue (safety net)
+      const existingOps = syncQueue.getOps(selectedDbId);
+      const queuedClientIds = new Set(existingOps.map((o) => `${o.entity}:${o.clientId}`));
+      const unsyncedStatuses = new Set<SyncStatus>(['pending', 'failed', 'syncing']);
+      const scanAndEnqueue = (entity: SyncEntityType, records: any[]) => {
+        for (const r of records || []) {
+          if (r?.syncStatus && unsyncedStatuses.has(r.syncStatus)) {
+            const cid = r.clientId || r.id;
+            if (!queuedClientIds.has(`${entity}:${cid}`)) {
+              enqueueDeltaOp(entity, 'update', r);
+            }
+          }
+        }
+      };
+      scanAndEnqueue('order', data.orders);
+      scanAndEnqueue('purchase', data.purchases);
+      scanAndEnqueue('customer', data.customers);
+      scanAndEnqueue('supplier', data.suppliers);
+      scanAndEnqueue('product', data.products);
+      scanAndEnqueue('debtPayment', data.debtPayments);
 
-      const res = await syncDataToGoogleSheets(data, token, data.spreadsheetId);
-      if (res && res.spreadsheetId) {
-        setHasPendingSync(false);
-        const now = res.lastSyncedAt || new Date().toISOString();
-        const syncedData: AppData = {
-          ...data,
-          spreadsheetId: res.spreadsheetId,
-          lastSyncedAt: now,
-          syncSource: 'google_drive',
-        };
-        setData((prev) => ({
-          ...prev,
-          spreadsheetId: res.spreadsheetId,
-          lastSyncedAt: now,
-          syncSource: 'google_drive',
-        }));
-        saveData(syncedData, selectedDbId);
+      await syncQueue.retryAll(selectedDbId);
+      const snap = syncQueue.getSnapshot(selectedDbId);
+      const remaining = snap.pendingCount + snap.failedCount;
+
+      if (remaining === 0) {
         setGlobalBanner({
           type: 'success',
-          message: '✓ Đã đẩy và sao lưu dữ liệu toàn vẹn lên Google Sheets thành công! Các máy khác đã có thể xem được dữ liệu mới.',
+          message: '✓ Hàng đợi delta đã trống — toàn bộ thay đổi đã được đồng bộ an toàn lên Google Sheets (không ghi đè toàn bảng)!',
         });
-        logUserAction('update', 'settings', 'Google Sheets', 'Đẩy dữ liệu thủ công lên Google Sheets');
+      } else {
+        setGlobalBanner({
+          type: 'error',
+          message: `Còn ${remaining} thao tác đang chờ thử lại hoặc gặp lỗi (${snap.failedCount} lỗi). Mở biểu tượng hàng đợi để xem chi tiết.`,
+        });
       }
+      logUserAction('update', 'settings', 'Google Sheets', 'Đẩy hàng đợi delta thủ công lên Google Sheets');
     } catch (err: any) {
       console.error('Manual push error:', err);
       setGlobalBanner({
         type: 'error',
-        message: `Lỗi đẩy dữ liệu lên Google Sheets: ${err.message || 'Vui lòng kiểm tra quyền truy cập Google Drive'}`,
+        message: `Lỗi đẩy hàng đợi lên Google Sheets: ${err.message || 'Vui lòng kiểm tra kết nối'}`,
       });
     } finally {
       setIsSyncing(false);
     }
   };
 
-  // 3. Manual Pull / Nhận dữ liệu từ Google Sheets
+  // 3. Manual Pull / Nhận dữ liệu từ Google Sheets (sử dụng mergeAppDataWithServer để giữ bản ghi pending/syncing/failed)
   const handleManualPull = async () => {
     if (data.isDemo) {
       setGlobalBanner({
@@ -1742,20 +1973,8 @@ export default function App() {
 
       const restored = await loadDataFromGoogleSheets(token, data.spreadsheetId);
       if (restored) {
-        const mergedDeleted = mergeDeletedOrders(data.deletedOrders, restored.deletedOrders);
-        const mergedOrders = reconcileRemoteOrdersWithLocal(
-          data.orders,
-          restored.orders,
-          mergedDeleted,
-          data.lastSyncedAt
-        );
-        const updated: AppData = {
-          ...restored,
-          orders: mergedOrders,
-          deletedOrders: mergedDeleted,
-          activeSessions: data.activeSessions,
-          lastSyncedAt: new Date().toISOString(),
-        };
+        const pendingOps = syncQueue.getOps(selectedDbId);
+        const updated = mergeAppDataWithServer(restored, data, pendingOps);
         skipNextAutoPushRef.current = true;
         setData(updated);
         saveData(updated, selectedDbId);
@@ -1763,11 +1982,12 @@ export default function App() {
         setInitialSheetLoadMessage(null);
         setLoadedSheetDatabaseId(selectedDbId);
         setLoadedSpreadsheetId(data.spreadsheetId || null);
+        const unsyncedCount = pendingOps.length;
         setGlobalBanner({
           type: 'success',
-          message: `✓ Đã nhận dữ liệu mới nhất từ Google Sheets! Đã đồng bộ ${mergedOrders.length} đơn hàng theo mã gốc.`,
+          message: `✓ Đã nhận dữ liệu mới nhất từ Google Sheets (${updated.orders.length} đơn hàng)${unsyncedCount > 0 ? ` · Đã giữ nguyên ${unsyncedCount} thao tác cục bộ đang chờ đồng bộ!` : '!'}`,
         });
-        logUserAction('import', 'settings', 'Google Sheets', 'Nhận dữ liệu thủ công từ Google Sheets');
+        logUserAction('import', 'settings', 'Google Sheets', 'Nhận dữ liệu thủ công từ Google Sheets (mergeServerData)');
       }
     } catch (err: any) {
       console.error('Manual pull error:', err);
@@ -1780,7 +2000,7 @@ export default function App() {
     }
   };
 
-  // 4. Manual 2-Way Sync / Đồng bộ 2 chiều
+  // 4. Manual 2-Way Sync / Đẩy hàng đợi delta rồi kéo & gộp an toàn (NO FULL OVERWRITE!)
   const handleManualSync2Way = async () => {
     if (data.isDemo) {
       setGlobalBanner({
@@ -1808,56 +2028,44 @@ export default function App() {
 
     setIsSyncing(true);
     try {
-      let token = await getAccessToken();
-      if (!token) {
-        const signinRes = await googleSignIn();
-        token = signinRes?.accessToken || null;
+      if (!data.settings?.appsScriptUrl?.trim()) {
+        let token = await getAccessToken();
+        if (!token) {
+          const signinRes = await googleSignIn();
+          token = signinRes?.accessToken || null;
+        }
+        if (!token) {
+          setSyncModalMode('push');
+          setIsSyncing(false);
+          return;
+        }
       }
 
-      if (!token) {
-        setSyncModalMode('push');
-        setIsSyncing(false);
-        return;
+      // Step A: Flush pending local delta queue safely
+      await syncQueue.retryAll(selectedDbId);
+
+      // Step B: Pull latest from Google Sheets & merge safely without losing unsynced local records
+      const token = await getAccessToken();
+      if (token && data.spreadsheetId) {
+        const remote = await loadDataFromGoogleSheets(token, data.spreadsheetId);
+        if (remote) {
+          const pendingOps = syncQueue.getOps(selectedDbId);
+          const merged = mergeAppDataWithServer(remote, latestDataRef.current, pendingOps);
+          skipNextAutoPushRef.current = true;
+          setData(merged);
+          saveData(merged, selectedDbId);
+        }
       }
 
-      // Step A: Pull remote
-      const remote = await loadDataFromGoogleSheets(token, data.spreadsheetId);
-      let combinedData = { ...data };
-      if (remote) {
-        const mergedDeleted = mergeDeletedOrders(data.deletedOrders, remote.deletedOrders);
-        const mergedOrders = reconcileRemoteOrdersWithLocal(
-          data.orders,
-          remote.orders,
-          mergedDeleted,
-          data.lastSyncedAt
-        );
-        combinedData = {
-          ...remote,
-          ...data,
-          orders: mergedOrders,
-          deletedOrders: mergedDeleted,
-        };
-      }
-
-      // Step B: Push back
-      const res = await syncDataToGoogleSheets(combinedData, token, data.spreadsheetId);
-      if (res && res.spreadsheetId) {
-        setHasPendingSync(false);
-        const now = res.lastSyncedAt || new Date().toISOString();
-        const finalData: AppData = {
-          ...combinedData,
-          spreadsheetId: res.spreadsheetId,
-          lastSyncedAt: now,
-          syncSource: 'google_drive',
-        };
-        setData(finalData);
-        saveData(finalData, selectedDbId);
-        setGlobalBanner({
-          type: 'success',
-          message: '✓ Đồng bộ 2 chiều hoàn tất! Toàn bộ đơn hàng và dữ liệu giữa máy tính và điện thoại đã khớp nhau hoàn toàn.',
-        });
-        logUserAction('update', 'settings', 'Google Sheets', 'Đồng bộ 2 chiều thủ công');
-      }
+      const snap = syncQueue.getSnapshot(selectedDbId);
+      setGlobalBanner({
+        type: snap.failedCount > 0 ? 'error' : 'success',
+        message:
+          snap.failedCount > 0
+            ? `Đã đồng bộ xong dữ liệu từ máy chủ, còn ${snap.failedCount} thao tác lỗi cần thử lại.`
+            : '✓ Đồng bộ 2 chiều an toàn hoàn tất (delta upsert + gộp dữ liệu đa người dùng, không ghi đè toàn bảng)!',
+      });
+      logUserAction('update', 'settings', 'Google Sheets', 'Đồng bộ 2 chiều delta thủ công');
     } catch (err: any) {
       console.error('2-way sync error:', err);
       setGlobalBanner({
@@ -1896,17 +2104,22 @@ export default function App() {
       );
     }
 
-    let token = await getAccessToken();
-    if (!token) {
-      const signinRes = await googleSignIn();
-      token = signinRes?.accessToken || null;
+    if (!data.settings?.appsScriptUrl?.trim()) {
+      let token = await getAccessToken();
+      if (!token) {
+        const signinRes = await googleSignIn();
+        token = signinRes?.accessToken || null;
+      }
+      if (!token) {
+        throw new Error('Vui lòng kết nối tài khoản Google (hoặc cấu hình Apps Script URL) để đẩy hàng đợi trước khi thoát.');
+      }
     }
 
-    if (!token) {
-      throw new Error('Vui lòng kết nối tài khoản Google để thực hiện sao lưu trước khi thoát.');
+    await syncQueue.retryAll(selectedDbId);
+    const snap = syncQueue.getSnapshot(selectedDbId);
+    if (snap.pendingCount + snap.failedCount > 0) {
+      throw new Error(`Vẫn còn ${snap.pendingCount + snap.failedCount} thao tác chưa lên Sheets. Bạn có thể chọn "Thoát không đồng bộ" (hàng đợi vẫn được lưu an toàn trên máy).`);
     }
-
-    await syncDataToGoogleSheets(data, token, data.spreadsheetId);
     handleDirectLogout();
   };
 
@@ -2437,14 +2650,9 @@ export default function App() {
             const isSameDb =
               (restoredData.databaseId && restoredData.databaseId === data.databaseId) ||
               (restoredData.spreadsheetId && restoredData.spreadsheetId === data.spreadsheetId);
-            const mergedDeleted = isSameDb
-              ? mergeDeletedOrders(data.deletedOrders, restoredData.deletedOrders)
-              : restoredData.deletedOrders || [];
-            const finalPullData: AppData = {
-              ...restoredData,
-              deletedOrders: mergedDeleted,
-              orders: filterDeletedOrders(restoredData.orders, mergedDeleted),
-            };
+            const finalPullData: AppData = isSameDb
+              ? mergeAppDataWithServer(restoredData, data, syncQueue.getOps(selectedDbId))
+              : restoredData;
             skipNextAutoPushRef.current = true;
             setData(finalPullData);
             saveData(finalPullData, selectedDbId);
@@ -2456,7 +2664,7 @@ export default function App() {
             }
             setGlobalBanner({
               type: 'success',
-              message: '✓ Đã nạp và khôi phục dữ liệu từ Google Sheets thành công!',
+              message: '✓ Đã nạp và gộp dữ liệu từ Google Sheets thành công (giữ nguyên các bản ghi đang chờ đồng bộ)!',
             });
           }}
           onDatabaseCreated={handleDatabaseCreated}
@@ -2474,6 +2682,18 @@ export default function App() {
         onReconnectGoogle={handleReconnectGoogleDrive}
         onRetryCheck={handleRetryDriveCheck}
         onDismissTemporary={() => setHasDismissedDriveModal(true)}
+      />
+
+      {/* Persistent Multi-user Delta Sync Queue Badge & Drawer */}
+      <SyncQueuePanel
+        snapshot={syncQueueSnap}
+        isDemo={data.isDemo}
+        onRetryAll={() => {
+          void syncQueue.retryAll(selectedDbId);
+        }}
+        onDismissOp={(opId) => {
+          void syncQueue.dismissOp(opId);
+        }}
       />
 
       {/* Mobile Bottom Navigation Bar: Fix & Fit for Phone screens */}
