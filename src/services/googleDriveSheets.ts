@@ -917,7 +917,25 @@ export async function syncDataToGoogleSheets(
 
     return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
   });
-  const orderDetailsRows = buildOrderDetailsMatrix(sortedOrdersForDetails);
+  const rawOrderDetailsRows = buildOrderDetailsMatrix(sortedOrdersForDetails);
+  const orderDetailsMetaPerRow: (string | number)[][] = [];
+  for (const o of sortedOrdersForDetails) {
+    if (!o.items || o.items.length === 0) continue;
+    const metaTuple = [
+      o.rootCode || '',
+      o.clientId || o.id || '',
+      o.id || '',
+      o.updatedAt || o.createdAt || '',
+    ];
+    for (let i = 0; i < o.items.length; i++) {
+      orderDetailsMetaPerRow.push(metaTuple);
+    }
+  }
+  const orderDetailsRows: (string | number)[][] = rawOrderDetailsRows.map((row, idx) =>
+    idx === 0
+      ? [...row, 'Mã gốc quy chiếu', 'clientId', 'recordId', 'updatedAt']
+      : [...row, ...(orderDetailsMetaPerRow[idx - 1] || ['', '', '', ''])]
+  );
 
   // 6. Purchases
   const purchaseRows: string[][] = [

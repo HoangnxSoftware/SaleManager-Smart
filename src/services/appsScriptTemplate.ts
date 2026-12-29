@@ -11,10 +11,11 @@
  * 5. Copy the Web app URL into Settings -> Google Drive / Sheets -> Apps Script URL.
  */
 export const GOOGLE_APPS_SCRIPT_CODE_GS = `/**
- * SaleManager-Smart Multi-User Safe Delta Sync Endpoint (v2.0)
+ * SaleManager-Smart Multi-User Safe Delta Sync Endpoint (v2.1)
  * - ZERO full-sheet overwrite (no sheet.clear()).
  * - Concurrency safe with LockService.getScriptLock().
  * - Idempotent upsert by clientId (UUID v4), fallback to recordId / rootCode / code.
+ * - Syncs OrderDetails line items per order on create / update / delete.
  * - Supports action: "create" | "update" | "delete" | "ping".
  */
 
@@ -99,7 +100,7 @@ function doGet(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     return jsonResponse({
       status: 'ok',
-      version: '2.0-delta',
+      version: '2.1-delta',
       spreadsheetId: ss.getId(),
       sheets: ss.getSheets().map(function(s) { return s.getName(); }),
       serverTime: new Date().toISOString()
@@ -137,7 +138,7 @@ function doPost(e) {
     if (body.action === 'ping') {
       return jsonResponse({
         status: 'ok',
-        version: '2.0-delta',
+        version: '2.1-delta',
         spreadsheetId: ss.getId(),
         serverTime: new Date().toISOString()
       });
@@ -184,6 +185,7 @@ function doPost(e) {
         sheet.deleteRow(found.rowIndex);
       }
       if (entity === 'order') {
+        syncOrderDetailsDelta(ss, 'delete', body.record || null, clientId, recordId, rootCode, legacyCode, incomingUpdatedAt);
         recordOrderTombstone(ss, {
           id: recordId || clientId,
           rootCode: rootCode || undefined,
@@ -228,6 +230,9 @@ function doPost(e) {
         }
       }
       sheet.getRange(found.rowIndex, 1, 1, rowValues.length).setValues([rowValues]);
+      if (entity === 'order') {
+        syncOrderDetailsDelta(ss, 'update', record, clientId, recordId, rootCode, legacyCode, incomingUpdatedAt);
+      }
       updateMetadataTimestamp(ss, serverNow);
       return jsonResponse({
         status: 'ok',
@@ -240,6 +245,9 @@ function doPost(e) {
       });
     } else {
       sheet.appendRow(rowValues);
+      if (entity === 'order') {
+        syncOrderDetailsDelta(ss, 'create', record, clientId, recordId, rootCode, legacyCode, incomingUpdatedAt);
+      }
       updateMetadataTimestamp(ss, serverNow);
       return jsonResponse({
         status: 'ok',
@@ -277,9 +285,17 @@ function findHeaderIndex(headers, aliases) {
   return -1;
 }
 
+function ensureColumnCapacity(sheet, neededCols) {
+  var maxCols = sheet.getMaxColumns();
+  if (neededCols > maxCols) {
+    sheet.insertColumnsAfter(maxCols, neededCols - maxCols);
+  }
+}
+
 function ensureHeaders(sheet, requiredHeaders) {
   var lastCol = sheet.getLastColumn();
   if (lastCol === 0 || sheet.getLastRow() === 0) {
+    ensureColumnCapacity(sheet, requiredHeaders.length);
     sheet.getRange(1, 1, 1, requiredHeaders.length).setValues([requiredHeaders]);
     return requiredHeaders.slice();
   }
@@ -291,6 +307,7 @@ function ensureHeaders(sheet, requiredHeaders) {
     }
   }
   if (missing.length > 0) {
+    ensureColumnCapacity(sheet, headers.length + missing.length);
     sheet.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
     headers = headers.concat(missing);
   }
@@ -511,5 +528,241 @@ function recordOrderTombstone(ss, tombstone) {
   } else {
     meta.appendRow(['deletedOrdersJson', compact, 'Danh sách đơn hàng đã xóa']);
   }
+}
+
+var ORDER_DETAILS_BASE_HEADERS = [
+  'STT', 'Mã đơn', 'Ngày tháng', 'Mã khách hàng', 'Tên khách hàng', 'MST', 'CCCD', 'Địa chỉ',
+  'Mã HH', 'Tên HH', 'ĐVT_Bán', 'Số lượng', 'Đơn giá bán trước thuế', 'Thành tiền từng mặt hàng',
+  'Chiết khấu giảm giá từng mặt hàng', 'Thuế suất GTGT từng mặt hàng (%)', 'Thuế GTGT từng mặt hàng',
+  'Tổng TT từng mặt hàng', 'Tổng thành tiền đơn hàng', 'Chiết khấu giảm giá tổng đơn hàng',
+  'Tổng thuế GTGT', 'Tổng tiền thanh toán', 'Đơn giá bán sau thuế', 'Phương thức thanh toán'
+];
+var ORDER_DETAILS_META_HEADERS = ['Mã gốc quy chiếu', 'clientId', 'recordId', 'updatedAt'];
+
+function formatPaymentMethodJS(method) {
+  if (method === 'cash') return 'Tiền mặt';
+  if (method === 'transfer') return 'Chuyển khoản';
+  if (method === 'card') return 'Thẻ';
+  if (method === 'debt_offset') return 'Cấn trừ công nợ';
+  return method ? String(method) : 'Tiền mặt';
+}
+
+function buildOrderDetailMatrixForOneOrder(order) {
+  var items = order && Array.isArray(order.items) ? order.items : [];
+  if (items.length === 0) return { headers: ORDER_DETAILS_BASE_HEADERS.slice(), rows: [] };
+
+  var vatMap = {};
+  var taxMap = {};
+  var subtotalMap = {};
+  var orderSubtotalCalc = 0;
+
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i] || {};
+    var rate = Number(it.vatRate) || 0;
+    vatMap[rate] = true;
+    taxMap[rate] = (taxMap[rate] || 0) + (Number(it.vatAmount) || 0);
+    subtotalMap[rate] = (subtotalMap[rate] || 0) + (Number(it.subtotal) || 0);
+    orderSubtotalCalc += (Number(it.subtotal) || 0);
+  }
+
+  var sortedVatRates = Object.keys(vatMap).map(Number).sort(function(a, b) { return b - a; });
+  var headers = ORDER_DETAILS_BASE_HEADERS.slice();
+  for (var v = 0; v < sortedVatRates.length; v++) {
+    headers.push('Tổng thành tiền - Thuế ' + sortedVatRates[v] + '%');
+    headers.push('Tổng thuế GTGT - Thuế ' + sortedVatRates[v] + '%');
+  }
+
+  var orderSubtotal = order.totalPreTax || orderSubtotalCalc;
+  var paymentLabel = formatPaymentMethodJS(order.paymentMethod);
+  var rows = [];
+
+  for (var idx = 0; idx < items.length; idx++) {
+    var item = items[idx] || {};
+    var isFirst = idx === 0;
+    var preTaxPrice = Number(item.preTaxPrice) || 0;
+    var vatRate = Number(item.vatRate) || 0;
+    var postTaxPrice = item.postTaxPrice !== undefined && item.postTaxPrice !== null && item.postTaxPrice !== ''
+      ? Number(item.postTaxPrice)
+      : Number((preTaxPrice * (1 + vatRate / 100)).toFixed(2));
+
+    var row = [
+      idx + 1,
+      isFirst ? (order.orderCode || '') : '',
+      isFirst ? (order.orderDate || '') : '',
+      isFirst ? (order.customerCode || '') : '',
+      isFirst ? (order.customerName || '') : '',
+      isFirst ? (order.customerTaxCode || '') : '',
+      isFirst ? (order.customerIdCard || '') : '',
+      isFirst ? (order.customerAddress || '') : '',
+      item.productCode || '',
+      item.productName || '',
+      item.saleUnit || '',
+      Number(item.quantity) || 0,
+      Number(preTaxPrice.toFixed(2)),
+      Number(item.subtotal) || 0,
+      Number(item.itemDiscount) || 0,
+      vatRate,
+      Number(item.vatAmount) || 0,
+      Number(item.totalAmount) || 0,
+      isFirst ? orderSubtotal : '',
+      isFirst ? (Number(order.orderDiscount) || 0) : '',
+      isFirst ? (Number(order.totalVat) || 0) : '',
+      isFirst ? (Number(order.totalAmount) || 0) : '',
+      postTaxPrice,
+      isFirst ? paymentLabel : ''
+    ];
+
+    for (var sv = 0; sv < sortedVatRates.length; sv++) {
+      var r = sortedVatRates[sv];
+      row.push(isFirst ? (subtotalMap[r] || 0) : '');
+      row.push(isFirst ? (taxMap[r] || 0) : '');
+    }
+    rows.push(row);
+  }
+  return { headers: headers, rows: rows };
+}
+
+function syncOrderDetailsDelta(ss, action, record, clientId, recordId, rootCode, legacyOrderCode, updatedAt) {
+  var hasItems = action !== 'delete' && record && Array.isArray(record.items) && record.items.length > 0;
+  var built = hasItems ? buildOrderDetailMatrixForOneOrder(record) : { headers: ORDER_DETAILS_BASE_HEADERS.slice(), rows: [] };
+  var requiredHeaders = built.headers.slice();
+  for (var m = 0; m < ORDER_DETAILS_META_HEADERS.length; m++) {
+    if (findHeaderIndex(requiredHeaders, [ORDER_DETAILS_META_HEADERS[m]]) === -1) {
+      requiredHeaders.push(ORDER_DETAILS_META_HEADERS[m]);
+    }
+  }
+
+  var sheet = ss.getSheetByName('OrderDetails');
+  if (!sheet) {
+    if (!hasItems) return;
+    sheet = ss.insertSheet('OrderDetails');
+    ensureColumnCapacity(sheet, requiredHeaders.length);
+    sheet.getRange(1, 1, 1, requiredHeaders.length).setValues([requiredHeaders]);
+  }
+
+  var headers = hasItems ? ensureHeaders(sheet, requiredHeaders) : (
+    sheet.getLastColumn() > 0 && sheet.getLastRow() > 0
+      ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function(v) { return String(v || ''); })
+      : []
+  );
+
+  var lastRow = sheet.getLastRow();
+  var matchedRows = [];
+  var firstMatchedStt = null;
+  var maxStt = 0;
+
+  if (lastRow >= 2 && headers.length > 0) {
+    var values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+    var idxStt = findHeaderIndex(headers, ['stt']);
+    var idxOrderCode = findHeaderIndex(headers, ['mã đơn', 'mã đơn hàng', 'ordercode']);
+    var idxProdCode = findHeaderIndex(headers, ['mã hh', 'mã hàng hóa']);
+    var idxProdName = findHeaderIndex(headers, ['tên hh', 'tên hàng hóa']);
+    var idxRootCode = findHeaderIndex(headers, ['mã gốc quy chiếu', 'rootcode']);
+    var idxClientId = findHeaderIndex(headers, ['clientid']);
+    var idxRecordId = findHeaderIndex(headers, ['recordid']);
+
+    var targetRoot = String(rootCode || '').trim().toUpperCase();
+    var targetCode = String(legacyOrderCode || '').trim().toLowerCase();
+
+    for (var i = 0; i < values.length; i++) {
+      var row = values[i];
+      var rowCid = idxClientId !== -1 ? String(row[idxClientId] || '').trim() : '';
+      var rowRid = idxRecordId !== -1 ? String(row[idxRecordId] || '').trim() : '';
+      var rowRoot = idxRootCode !== -1 ? String(row[idxRootCode] || '').trim().toUpperCase() : '';
+      var rowCode = idxOrderCode !== -1 ? String(row[idxOrderCode] || '').trim().toLowerCase() : '';
+
+      var isDirect =
+        (clientId && rowCid && rowCid === clientId) ||
+        (recordId && rowRid && rowRid === recordId) ||
+        (targetRoot && rowRoot && rowRoot === targetRoot);
+
+      if (isDirect) {
+        matchedRows.push(i + 2);
+        if (firstMatchedStt === null && idxStt !== -1) {
+          var sttNum = Number(row[idxStt]);
+          if (!isNaN(sttNum) && sttNum > 0) firstMatchedStt = sttNum;
+        }
+        continue;
+      }
+
+      if (!rowCid && !rowRid && !rowRoot && targetCode && rowCode && rowCode === targetCode) {
+        matchedRows.push(i + 2);
+        if (firstMatchedStt === null && idxStt !== -1) {
+          var legStt = Number(row[idxStt]);
+          if (!isNaN(legStt) && legStt > 0) firstMatchedStt = legStt;
+        }
+        var j = i + 1;
+        while (j < values.length) {
+          var nr = values[j];
+          var nCid = idxClientId !== -1 ? String(nr[idxClientId] || '').trim() : '';
+          var nRid = idxRecordId !== -1 ? String(nr[idxRecordId] || '').trim() : '';
+          var nRoot = idxRootCode !== -1 ? String(nr[idxRootCode] || '').trim() : '';
+          var nCode = idxOrderCode !== -1 ? String(nr[idxOrderCode] || '').trim() : '';
+          var nProd = idxProdCode !== -1 ? String(nr[idxProdCode] || '').trim() : '';
+          var nName = idxProdName !== -1 ? String(nr[idxProdName] || '').trim() : '';
+          if (nCid || nRid || nRoot || nCode) break;
+          if (!nProd && !nName) break;
+          matchedRows.push(j + 2);
+          j++;
+        }
+        i = j - 1;
+        continue;
+      }
+
+      if (idxStt !== -1) {
+        var curStt = Number(row[idxStt]);
+        if (!isNaN(curStt) && curStt > maxStt) maxStt = curStt;
+      }
+    }
+  }
+
+  // Delete ONLY matched rows in descending contiguous blocks
+  if (matchedRows.length > 0) {
+    matchedRows.sort(function(a, b) { return b - a; });
+    var blockEnd = matchedRows[0];
+    var blockStart = matchedRows[0];
+    for (var d = 1; d < matchedRows.length; d++) {
+      if (matchedRows[d] === blockStart - 1) {
+        blockStart = matchedRows[d];
+      } else {
+        sheet.deleteRows(blockStart, blockEnd - blockStart + 1);
+        blockStart = matchedRows[d];
+        blockEnd = matchedRows[d];
+      }
+    }
+    sheet.deleteRows(blockStart, blockEnd - blockStart + 1);
+  }
+
+  if (!hasItems || built.rows.length === 0) return;
+
+  var headerMap = {};
+  for (var h = 0; h < built.headers.length; h++) {
+    headerMap[normalizeHeader(built.headers[h])] = h;
+  }
+
+  var startStt = firstMatchedStt !== null ? firstMatchedStt : (maxStt + 1);
+  var rowsToAppend = [];
+  for (var rIdx = 0; rIdx < built.rows.length; rIdx++) {
+    var srcRow = built.rows[rIdx];
+    var outRow = headers.map(function(hdr) {
+      var key = normalizeHeader(hdr);
+      if (key === 'stt') return startStt + rIdx;
+      if (key === 'mã gốc quy chiếu') return safeCell(rootCode);
+      if (key === 'clientid') return safeCell(clientId);
+      if (key === 'recordid') return safeCell(recordId);
+      if (key === 'updatedat') return safeCell(updatedAt);
+      var colIdx = headerMap[key];
+      return colIdx !== undefined && colIdx < srcRow.length ? srcRow[colIdx] : '';
+    });
+    rowsToAppend.push(outRow);
+  }
+
+  var insertAt = Math.max(2, sheet.getLastRow() + 1);
+  var maxRows = sheet.getMaxRows();
+  if (insertAt + rowsToAppend.length - 1 > maxRows) {
+    sheet.insertRowsAfter(maxRows, insertAt + rowsToAppend.length - 1 - maxRows);
+  }
+  ensureColumnCapacity(sheet, headers.length);
+  sheet.getRange(insertAt, 1, rowsToAppend.length, headers.length).setValues(rowsToAppend);
 }
 `;
