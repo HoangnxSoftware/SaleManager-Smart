@@ -51,6 +51,7 @@ import {
   executeDeltaOperation,
   executeDeltaBatch,
   invalidateDeltaCache,
+  isSheetsRateLimited,
 } from './services/deltaSyncTransport';
 import {
   stampRecordForSync,
@@ -381,8 +382,8 @@ export default function App() {
         if (!cur || cur.isDemo) return false;
         if (isPushSyncBlockedRef.current) return false;
         const hasAppsScript = Boolean(cur.settings?.appsScriptUrl?.trim());
-        const hasSheets = Boolean(cur.spreadsheetId);
-        return hasAppsScript || hasSheets;
+        if (hasAppsScript) return true;
+        return Boolean(cur.spreadsheetId) && hasGoogleAccessToken();
       },
       executor: async (op) => {
         const cur = latestDataRef.current;
@@ -594,12 +595,15 @@ export default function App() {
           }
         );
       } else if (!currentData.isDemo && (currentData.spreadsheetId || currentData.settings?.appsScriptUrl) && autoSyncEnabled && !isPushSyncBlockedRef.current) {
-        // Safely flush queued delta operations instead of overwriting the whole spreadsheet
-        void syncQueue.kick().then(() => {
+        // Safely recover & flush queued delta operations instead of overwriting the whole spreadsheet
+        const snapBefore = syncQueue.getSnapshot(selectedDbId);
+        const hasQueued = snapBefore.pendingCount + snapBefore.failedCount > 0;
+        void syncQueue.retryAll(selectedDbId).then(() => {
           setGlobalBanner({
             type: 'success',
-            message:
-              '✓ Đã kết nối lại Google Drive và tiếp tục đẩy hàng đợi thay đổi (delta) lên Google Sheets!',
+            message: hasQueued
+              ? '✓ Đã kết nối lại Google Drive và tiếp tục đồng bộ hàng đợi thay đổi lên Google Sheets!'
+              : '✓ Đã kết nối lại Google Drive thành công!',
           });
         });
       } else {
@@ -1871,7 +1875,18 @@ export default function App() {
     }
 
     const intervalId = setInterval(async () => {
-      if (document.hidden || isSyncing || isAutoSyncing) return;
+      const qSnap = syncQueue.getSnapshot(selectedDbId);
+      if (
+        document.hidden ||
+        isSyncing ||
+        isAutoSyncing ||
+        qSnap.pendingCount > 0 ||
+        qSnap.syncingCount > 0 ||
+        qSnap.isProcessing ||
+        isSheetsRateLimited()
+      ) {
+        return;
+      }
 
       try {
         const token = await getAccessToken();
@@ -1940,7 +1955,7 @@ export default function App() {
       } catch (err) {
         console.debug('Background multi-device check error:', err);
       }
-    }, 25000);
+    }, 45000);
 
     return () => clearInterval(intervalId);
   }, [
@@ -2082,10 +2097,15 @@ export default function App() {
           type: 'success',
           message: '✓ Hàng đợi delta đã trống — toàn bộ thay đổi đã được đồng bộ an toàn lên Google Sheets (không ghi đè toàn bảng)!',
         });
+      } else if (snap.failedCount === 0) {
+        setGlobalBanner({
+          type: 'success',
+          message: `Hệ thống đang tự động giãn nhịp và sẽ gửi tiếp ${snap.pendingCount} bản ghi còn lại để tránh giới hạn Google Sheets API.`,
+        });
       } else {
         setGlobalBanner({
           type: 'error',
-          message: `Còn ${remaining} thao tác đang chờ thử lại hoặc gặp lỗi (${snap.failedCount} lỗi). Mở biểu tượng hàng đợi để xem chi tiết.`,
+          message: `Còn ${remaining} thao tác đang chờ gửi hoặc gặp lỗi (${snap.failedCount} lỗi). Mở biểu tượng hàng đợi để xem chi tiết.`,
         });
       }
       logUserAction('update', 'settings', 'Google Sheets', 'Đẩy hàng đợi delta thủ công lên Google Sheets');

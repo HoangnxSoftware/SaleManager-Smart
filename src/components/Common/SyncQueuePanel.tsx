@@ -34,6 +34,19 @@ const ACTION_LABELS: Record<string, string> = {
   delete: 'Xóa',
 };
 
+const TRANSIENT_PAUSE_RE =
+  /giới hạn|tạm giãn nhịp|đang bận|đang chờ kết nối|Chưa kết nối Google Drive|HTTP 429|HTTP 503|Apps Script URL/i;
+
+function formatPendingNote(msg: string): string {
+  if (/Chưa kết nối Google Drive|đang chờ kết nối|Apps Script URL/i.test(msg)) {
+    return 'Đang chờ kết nối Google Drive để tự động đồng bộ tiếp...';
+  }
+  if (/giới hạn|tạm giãn nhịp|đang bận|HTTP 429|HTTP 503/i.test(msg)) {
+    return 'Đang tạm giãn nhịp để tránh giới hạn tần suất Google Sheets (tự động gửi tiếp)...';
+  }
+  return msg;
+}
+
 export const SyncQueuePanel: React.FC<SyncQueuePanelProps> = ({
   snapshot,
   isDemo = false,
@@ -96,7 +109,7 @@ export const SyncQueuePanel: React.FC<SyncQueuePanelProps> = ({
                 <div>
                   <h3 className="font-bold text-sm">Hàng đợi đồng bộ Delta (Multi-user)</h3>
                   <p className="text-[11px] text-slate-300">
-                    Chạy tuần tự từng bản ghi · Tự động thử lại khi mạng yếu hoặc server bận
+                    Gom lô thông minh · Tự động giãn nhịp tránh giới hạn Google Sheets API
                   </p>
                 </div>
               </div>
@@ -169,14 +182,23 @@ export const SyncQueuePanel: React.FC<SyncQueuePanelProps> = ({
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500 font-mono">
-                          ID: {op.clientId.slice(0, 12)}… · Thử lại: {op.retryCount} lần ·{' '}
+                          ID: {op.clientId.slice(0, 12)}…
+                          {op.retryCount > 0 ? ` · Thử lại: ${op.retryCount} lần` : ''} ·{' '}
                           {new Date(op.updatedAt).toLocaleTimeString('vi-VN')}
                         </div>
-                        {op.lastError && (
-                          <div className="text-[11px] text-rose-700 font-medium break-words">
-                            {op.lastError}
-                          </div>
-                        )}
+                        {op.lastError && (() => {
+                          const isCalmWait =
+                            op.status === 'pending' && TRANSIENT_PAUSE_RE.test(op.lastError);
+                          return (
+                            <div
+                              className={`text-[11px] font-medium break-words ${
+                                isCalmWait ? 'text-amber-800' : 'text-rose-700'
+                              }`}
+                            >
+                              {isCalmWait ? formatPendingNote(op.lastError) : op.lastError}
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {op.status === 'syncing' && (

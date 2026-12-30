@@ -200,14 +200,92 @@ interface SpreadsheetDeltaCache {
   metaDeletedOrdersRow: number | null; // 1-based
 }
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 15 * 60 * 1000;
+const METADATA_TOUCH_THROTTLE_MS = 15 * 1000;
+const MIN_REQUEST_GAP_MS = 220;
+const RATE_LIMIT_BACKOFF_STEPS_MS = [12000, 25000, 45000, 60000];
+
 const spreadsheetCacheMap = new Map<string, SpreadsheetDeltaCache>();
+const lastMetadataWriteAtMap = new Map<string, number>();
+
+let rateLimitUntilMs = 0;
+let consecutiveRateLimits = 0;
+let nextRequestSlotMs = 0;
+
+export function getRateLimitRemainingMs(): number {
+  return Math.max(0, rateLimitUntilMs - Date.now());
+}
+
+export function isSheetsRateLimited(): boolean {
+  return getRateLimitRemainingMs() > 0;
+}
+
+function parseRetryAfterMs(res?: Response): number | null {
+  if (!res) return null;
+  const raw = res.headers?.get?.('Retry-After');
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (!isNaN(seconds) && seconds > 0) {
+    return Math.min(120000, Math.max(5000, Math.ceil(seconds * 1000)));
+  }
+  const dateMs = new Date(raw).getTime();
+  if (!isNaN(dateMs)) {
+    const delta = dateMs - Date.now();
+    if (delta > 0) return Math.min(120000, Math.max(5000, delta));
+  }
+  return null;
+}
+
+function noteRateLimitResponse(res?: Response): number {
+  consecutiveRateLimits = Math.min(consecutiveRateLimits + 1, RATE_LIMIT_BACKOFF_STEPS_MS.length);
+  const stepDelay = RATE_LIMIT_BACKOFF_STEPS_MS[consecutiveRateLimits - 1];
+  const headerDelay = parseRetryAfterMs(res);
+  const jitter = Math.floor(Math.random() * 1500);
+  const waitMs = (headerDelay ?? stepDelay) + jitter;
+  rateLimitUntilMs = Math.max(rateLimitUntilMs, Date.now() + waitMs);
+  return waitMs;
+}
+
+function clearRateLimitBackoff(): void {
+  if (Date.now() >= rateLimitUntilMs) {
+    consecutiveRateLimits = 0;
+  }
+}
+
+function buildRateLimitResult(res?: Response): DeltaExecuteResult {
+  const retryAfterMs = noteRateLimitResponse(res);
+  return {
+    ok: false,
+    busy: true,
+    retryAfterMs,
+    error: 'Tạm giãn nhịp đồng bộ để tránh giới hạn tần suất Google Sheets API',
+  };
+}
+
+async function pacedSheetsFetch(url: string, init?: RequestInit): Promise<Response> {
+  const now = Date.now();
+  const scheduled = Math.max(now, nextRequestSlotMs);
+  nextRequestSlotMs = scheduled + MIN_REQUEST_GAP_MS;
+  const waitMs = scheduled - now;
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  const res = await googleApiFetch(url, init);
+  if (res.status === 429 || res.status === 503) {
+    noteRateLimitResponse(res);
+  } else if (res.ok) {
+    clearRateLimitBackoff();
+  }
+  return res;
+}
 
 export function invalidateDeltaCache(spreadsheetId?: string): void {
   if (spreadsheetId) {
     spreadsheetCacheMap.delete(spreadsheetId);
+    lastMetadataWriteAtMap.delete(spreadsheetId);
   } else {
     spreadsheetCacheMap.clear();
+    lastMetadataWriteAtMap.clear();
   }
 }
 
@@ -384,6 +462,8 @@ function buildRowForHeaders(
 export interface DeltaExecuteResult {
   ok: boolean;
   busy?: boolean;
+  paused?: boolean;
+  retryAfterMs?: number;
   error?: string;
   serverUpdatedAt?: string;
 }
@@ -460,7 +540,7 @@ async function executeViaAppsScript(
     });
 
     if (res.status === 429 || res.status === 503) {
-      return { ok: false, busy: true, error: `Server bận (HTTP ${res.status})` };
+      return buildRateLimitResult(res);
     }
     if (!res.ok) {
       return { ok: false, error: `Apps Script HTTP ${res.status}` };
@@ -493,12 +573,12 @@ async function ensureSpreadsheetCache(
   const existing = getCache(spreadsheetId);
   if (existing) return { cache: existing };
 
-  const metaRes = await googleApiFetch(
+  const metaRes = await pacedSheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (metaRes.status === 429 || metaRes.status === 503) {
-    return { error: { ok: false, busy: true, error: 'Google Sheets API đang giới hạn tần suất' } };
+    return { error: buildRateLimitResult(metaRes) };
   }
   if (!metaRes.ok) {
     return { error: { ok: false, error: `Lỗi đọc cấu trúc Google Sheets (${metaRes.status})` } };
@@ -528,7 +608,7 @@ async function ensureTabExists(
   const found = cache.sheets.find((s) => s.title === tabName);
   if (found) return { sheet: found };
 
-  const addRes = await googleApiFetch(
+  const addRes = await pacedSheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
     {
       method: 'POST',
@@ -551,7 +631,7 @@ async function ensureTabExists(
     }
   );
   if (addRes.status === 429 || addRes.status === 503) {
-    return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+    return { error: buildRateLimitResult(addRes) };
   }
   if (!addRes.ok) {
     return { error: { ok: false, error: `Không thể tạo sheet '${tabName}'` } };
@@ -572,7 +652,7 @@ async function ensureColumnCapacity(
 ): Promise<boolean> {
   const current = sheetInfo.gridProperties?.columnCount || 26;
   if (neededCols <= current) return true;
-  const expandRes = await googleApiFetch(
+  const expandRes = await pacedSheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
     {
       method: 'POST',
@@ -616,14 +696,14 @@ async function ensureTabHeaders(
 
   if (!headers) {
     const maxCol = Math.max(sheetInfo.gridProperties?.columnCount || 26, requiredHeaders.length);
-    const hdrRes = await googleApiFetch(
+    const hdrRes = await pacedSheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
         `${escaped}!A1:${getColumnLetter(maxCol)}1`
       )}`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
     if (hdrRes.status === 429 || hdrRes.status === 503) {
-      return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+      return { error: buildRateLimitResult(hdrRes) };
     }
     if (!hdrRes.ok) {
       return { error: { ok: false, error: `Lỗi đọc tiêu đề '${tabName}' (${hdrRes.status})` } };
@@ -639,7 +719,7 @@ async function ensureTabHeaders(
     if (!(await ensureColumnCapacity(accessToken, spreadsheetId, sheetInfo, nextHeaders.length))) {
       return { error: { ok: false, error: `Không thể mở rộng cột cho '${tabName}'` } };
     }
-    const putRes = await googleApiFetch(
+    const putRes = await pacedSheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
         `${escaped}!A1:${getColumnLetter(nextHeaders.length)}1`
       )}?valueInputOption=RAW`,
@@ -653,7 +733,7 @@ async function ensureTabHeaders(
       }
     );
     if (putRes.status === 429 || putRes.status === 503) {
-      return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+      return { error: buildRateLimitResult(putRes) };
     }
     if (!putRes.ok) {
       return { error: { ok: false, error: `Lỗi ghi tiêu đề '${tabName}'` } };
@@ -671,7 +751,7 @@ async function ensureTabHeaders(
       }
       const startCol = headers.length + 1;
       const endCol = headers.length + missing.length;
-      const putRes = await googleApiFetch(
+      const putRes = await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           `${escaped}!${getColumnLetter(startCol)}1:${getColumnLetter(endCol)}1`
         )}?valueInputOption=RAW`,
@@ -685,7 +765,7 @@ async function ensureTabHeaders(
         }
       );
       if (putRes.status === 429 || putRes.status === 503) {
-        return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+        return { error: buildRateLimitResult(putRes) };
       }
       if (!putRes.ok) {
         return { error: { ok: false, error: `Lỗi bổ sung cột cho '${tabName}'` } };
@@ -730,12 +810,12 @@ async function fetchKeyColumnsBatch(
     })
     .join('&');
 
-  const res = await googleApiFetch(
+  const res = await pacedSheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?majorDimension=COLUMNS&${query}`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (res.status === 429 || res.status === 503) {
-    return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+    return { error: buildRateLimitResult(res) };
   }
   if (!res.ok) {
     return { error: { ok: false, error: `Lỗi đọc cột khóa Google Sheets (${res.status})` } };
@@ -779,6 +859,16 @@ async function executeViaSheetsApiDeltaBatch(
     return results;
   };
   if (ops.length === 0) return results;
+
+  const remainingCooldown = getRateLimitRemainingMs();
+  if (remainingCooldown > 0) {
+    return failAll({
+      ok: false,
+      busy: true,
+      retryAfterMs: remainingCooldown,
+      error: 'Đang tạm giãn nhịp đồng bộ để tránh giới hạn tần suất Google Sheets API',
+    });
+  }
 
   const entity = ops[0].entity;
   const tabName = ENTITY_TAB_MAP[entity];
@@ -1069,7 +1159,7 @@ async function executeViaSheetsApiDeltaBatch(
     const mainWriteTasks: Promise<Response>[] = [];
     if (updateData.length > 0) {
       mainWriteTasks.push(
-        googleApiFetch(
+        pacedSheetsFetch(
           `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
           {
             method: 'POST',
@@ -1088,7 +1178,7 @@ async function executeViaSheetsApiDeltaBatch(
     if (appendValues.length > 0) {
       const appendRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
       mainWriteTasks.push(
-        googleApiFetch(
+        pacedSheetsFetch(
           `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
             appendRange
           )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -1139,7 +1229,7 @@ async function executeViaSheetsApiDeltaBatch(
 
     for (const res of mainResponses) {
       if (res.status === 429 || res.status === 503) {
-        return failAll({ ok: false, busy: true, error: 'Google Sheets API đang bận' });
+        return failAll(buildRateLimitResult(res));
       }
       if (!res.ok) {
         if (res.status === 400 || res.status === 404) invalidateDeltaCache(spreadsheetId);
@@ -1154,7 +1244,7 @@ async function executeViaSheetsApiDeltaBatch(
     // Run primary tab deletes AFTER updates/appends so row indices remain exact
     if (deleteRowNumbers.length > 0) {
       const ranges = buildDescendingRowRanges(deleteRowNumbers);
-      const delRes = await googleApiFetch(
+      const delRes = await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
         {
           method: 'POST',
@@ -1177,7 +1267,7 @@ async function executeViaSheetsApiDeltaBatch(
         }
       );
       if (delRes.status === 429 || delRes.status === 503) {
-        return failAll({ ok: false, busy: true, error: 'Google Sheets API đang bận' });
+        return failAll(buildRateLimitResult(delRes));
       }
       if (!delRes.ok) {
         return failAll({ ok: false, error: `Lỗi xóa dòng trên '${tabName}'` });
@@ -1312,7 +1402,7 @@ async function applyDetailsBatchWrites(params: {
   // Delete ALL matched old detail rows in ONE batchUpdate call (descending contiguous ranges)
   if (matchedRowNumbers.size > 0) {
     const deleteRanges = buildDescendingRowRanges(Array.from(matchedRowNumbers));
-    const delRes = await googleApiFetch(
+    const delRes = await pacedSheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
       {
         method: 'POST',
@@ -1335,7 +1425,7 @@ async function applyDetailsBatchWrites(params: {
       }
     );
     if (delRes.status === 429 || delRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
+      return buildRateLimitResult(delRes);
     }
     if (!delRes.ok) {
       return { ok: false, error: `Lỗi xóa dòng cũ trên '${detailSheet.title}'` };
@@ -1386,7 +1476,7 @@ async function applyDetailsBatchWrites(params: {
   // Append ALL detail rows in ONE single HTTP request!
   if (rowsToAppend.length > 0) {
     const appendRange = `${escapedTab}!A1:${getColumnLetter(detailHeaders.length)}1`;
-    const appRes = await googleApiFetch(
+    const appRes = await pacedSheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
         appendRange
       )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -1400,7 +1490,7 @@ async function applyDetailsBatchWrites(params: {
       }
     );
     if (appRes.status === 429 || appRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
+      return buildRateLimitResult(appRes);
     }
     if (!appRes.ok) {
       return { ok: false, error: `Lỗi thêm chi tiết vào '${detailSheet.title}'` };
@@ -1416,9 +1506,13 @@ async function touchMetadataTimestampCached(
   cache: SpreadsheetDeltaCache,
   isoTime: string
 ): Promise<void> {
+  const lastWritten = lastMetadataWriteAtMap.get(spreadsheetId) || 0;
+  if (Date.now() - lastWritten < METADATA_TOUCH_THROTTLE_MS) {
+    return;
+  }
   try {
     if (cache.metaLastSyncedAtRow && cache.metaLastSyncedAtRow >= 1) {
-      const putRes = await googleApiFetch(
+      const putRes = await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           `'Metadata'!B${cache.metaLastSyncedAtRow}`
         )}?valueInputOption=RAW`,
@@ -1431,11 +1525,15 @@ async function touchMetadataTimestampCached(
           body: JSON.stringify({ values: [[isoTime]] }),
         }
       );
-      if (putRes.ok) return;
+      if (putRes.ok) {
+        lastMetadataWriteAtMap.set(spreadsheetId, Date.now());
+        return;
+      }
+      if (putRes.status === 429 || putRes.status === 503) return;
       cache.metaLastSyncedAtRow = null;
     }
 
-    const readRes = await googleApiFetch(
+    const readRes = await pacedSheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
         "'Metadata'!A1:A200"
       )}`,
@@ -1450,7 +1548,7 @@ async function touchMetadataTimestampCached(
 
     if (lastIdx >= 0) {
       cache.metaLastSyncedAtRow = lastIdx + 1;
-      await googleApiFetch(
+      const putRes = await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           `'Metadata'!B${lastIdx + 1}`
         )}?valueInputOption=RAW`,
@@ -1463,8 +1561,11 @@ async function touchMetadataTimestampCached(
           body: JSON.stringify({ values: [[isoTime]] }),
         }
       );
+      if (putRes.ok) {
+        lastMetadataWriteAtMap.set(spreadsheetId, Date.now());
+      }
     } else {
-      const appRes = await googleApiFetch(
+      const appRes = await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           "'Metadata'!A1:C1"
         )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -1479,6 +1580,7 @@ async function touchMetadataTimestampCached(
       );
       if (appRes.ok) {
         cache.metaLastSyncedAtRow = rows.length + 1;
+        lastMetadataWriteAtMap.set(spreadsheetId, Date.now());
       }
     }
   } catch {
@@ -1499,7 +1601,7 @@ async function appendOrderTombstonesCached(
   }>
 ): Promise<void> {
   try {
-    const readRes = await googleApiFetch(
+    const readRes = await pacedSheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
         "'Metadata'!A1:B200"
       )}`,
@@ -1524,7 +1626,7 @@ async function appendOrderTombstonesCached(
 
     if (idx >= 0) {
       cache.metaDeletedOrdersRow = idx + 1;
-      await googleApiFetch(
+      await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           `'Metadata'!B${idx + 1}`
         )}?valueInputOption=RAW`,
@@ -1538,7 +1640,7 @@ async function appendOrderTombstonesCached(
         }
       );
     } else {
-      await googleApiFetch(
+      await pacedSheetsFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           "'Metadata'!A1:C1"
         )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -1603,7 +1705,9 @@ export async function executeDeltaBatch(
   if (!accessToken) {
     const err: DeltaExecuteResult = {
       ok: false,
-      error: 'Chưa kết nối Google Drive để đồng bộ dữ liệu',
+      busy: true,
+      paused: true,
+      error: 'Đang chờ kết nối Google Drive để tự động đồng bộ tiếp',
     };
     ops.forEach((op) => results.set(op.opId, err));
     return results;

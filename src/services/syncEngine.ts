@@ -380,6 +380,8 @@ export interface SyncQueueSnapshot {
 export interface SyncQueueOpResult {
   ok: boolean;
   busy?: boolean;
+  paused?: boolean;
+  retryAfterMs?: number;
   error?: string;
   serverUpdatedAt?: string;
 }
@@ -400,14 +402,19 @@ export interface SyncQueueCallbacks {
 }
 
 const MAX_AUTO_RETRIES = 8;
-const BASE_BACKOFF_MS = 1000;
+const BASE_BACKOFF_MS = 2000;
 const MAX_BACKOFF_MS = 60000;
-const MAX_BATCH_SIZE = 100;
-const KICK_COALESCE_MS = 80;
+const BUSY_DEFAULT_COOLDOWN_MS = 15000;
+const MAX_BATCH_SIZE = 500;
+const KICK_COALESCE_MS = 250;
+const INTER_BATCH_GAP_MS = 350;
+
+const RECOVERABLE_ERROR_RE =
+  /Chưa kết nối Google Drive|giới hạn tần suất|đang bận|HTTP 429|HTTP 503|Lỗi mạng|tạm giãn nhịp|Đang chờ kết nối|Apps Script URL/i;
 
 function computeBackoffMs(retryCount: number): number {
   const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, Math.max(0, retryCount - 1)));
-  const jitter = Math.floor(Math.random() * 400);
+  const jitter = Math.floor(Math.random() * 600);
   return exp + jitter;
 }
 
@@ -445,16 +452,39 @@ class SyncQueueManager {
 
   public async hydrate(databaseId?: string): Promise<SyncQueueOperation[]> {
     const loaded = await idbGetSyncQueue();
-    // Any op left stuck in 'syncing' from a tab crash/reload becomes 'pending' again
+    // Auto-recover ops left in 'syncing' or marked 'failed' solely due to transient auth/rate-limit pauses
     const normalized: SyncQueueOperation[] = [];
+    const toPersist: SyncQueueOperation[] = [];
     for (const op of loaded) {
       if (op.status === 'syncing') {
-        const fixed: SyncQueueOperation = { ...op, status: 'pending' };
-        await idbSaveSyncQueueOp(fixed);
+        const fixed: SyncQueueOperation = { ...op, status: 'pending', nextRetryAt: undefined };
+        toPersist.push(fixed);
+        normalized.push(fixed);
+      } else if (op.status === 'failed' && op.lastError && RECOVERABLE_ERROR_RE.test(op.lastError)) {
+        const fixed: SyncQueueOperation = {
+          ...op,
+          status: 'pending',
+          retryCount: 0,
+          lastError: undefined,
+          nextRetryAt: undefined,
+        };
+        toPersist.push(fixed);
+        normalized.push(fixed);
+      } else if (op.status === 'pending' && op.lastError && RECOVERABLE_ERROR_RE.test(op.lastError)) {
+        const fixed: SyncQueueOperation = {
+          ...op,
+          retryCount: 0,
+          lastError: undefined,
+          nextRetryAt: undefined,
+        };
+        toPersist.push(fixed);
         normalized.push(fixed);
       } else {
         normalized.push(op);
       }
+    }
+    if (toPersist.length > 0) {
+      await Promise.all(toPersist.map((op) => idbSaveSyncQueueOp(op)));
     }
     this.ops = normalized;
     this.isLoaded = true;
@@ -738,6 +768,7 @@ class SyncQueueManager {
         const succeededIds = new Set<string>();
         let latestServerTime: string | undefined;
         let hitRateLimit = false;
+        let hitAuthPause = false;
 
         for (const op of batch) {
           const res = resultMap.get(op.opId) || { ok: false, error: 'Không có phản hồi đồng bộ' };
@@ -745,11 +776,29 @@ class SyncQueueManager {
             succeededOps.push(op);
             succeededIds.add(op.opId);
             if (res.serverUpdatedAt) latestServerTime = res.serverUpdatedAt;
+          } else if (res.paused) {
+            // Calmly wait for Google Drive reconnection without burning retries or showing errors
+            hitAuthPause = true;
+            op.status = 'pending';
+            op.nextRetryAt = undefined;
+            op.lastError = res.error || 'Đang chờ kết nối Google Drive để tự động đồng bộ tiếp';
+            retryOps.push(op);
+          } else if (res.busy) {
+            // Rate-limit / busy cooldown: keep pending, do NOT burn retryCount or mark failed
+            hitRateLimit = true;
+            const cooldownMs = Math.max(2000, res.retryAfterMs || BUSY_DEFAULT_COOLDOWN_MS);
+            op.status = 'pending';
+            op.nextRetryAt = Date.now() + cooldownMs;
+            op.lastError =
+              res.error || 'Tạm giãn nhịp đồng bộ để tránh giới hạn tần suất Google Sheets API';
+            retryOps.push(op);
+            earliestNextRetry = earliestNextRetry
+              ? Math.min(earliestNextRetry, op.nextRetryAt)
+              : op.nextRetryAt;
           } else {
             op.retryCount += 1;
-            op.lastError = res.error || (res.busy ? 'Server đang bận xử lý' : 'Lỗi đồng bộ');
-            if (res.busy) hitRateLimit = true;
-            if (op.retryCount >= MAX_AUTO_RETRIES && !res.busy) {
+            op.lastError = res.error || 'Lỗi đồng bộ';
+            if (op.retryCount >= MAX_AUTO_RETRIES) {
               op.status = 'failed';
               op.nextRetryAt = undefined;
               failedFinalOps.push(op);
@@ -812,8 +861,16 @@ class SyncQueueManager {
 
         this.notify();
 
-        if (hitRateLimit || retryOps.length > 0) {
+        if (hitAuthPause || hitRateLimit || retryOps.length > 0) {
           break;
+        }
+
+        // Brief polite pause between consecutive batches to stay safely under 60 req/min
+        const hasMoreReady = this.ops.some(
+          (op) => op.status === 'pending' && (!op.nextRetryAt || op.nextRetryAt <= Date.now())
+        );
+        if (hasMoreReady) {
+          await new Promise((resolve) => setTimeout(resolve, INTER_BATCH_GAP_MS));
         }
       }
     } finally {
