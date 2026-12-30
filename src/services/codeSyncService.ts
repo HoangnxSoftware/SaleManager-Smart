@@ -127,8 +127,8 @@ export function matchCustomerCode(
   if (!raw && !normalized) {
     return {
       matchedCustomer: null,
-      syncedCode: 'KH001',
-      normalizedCode: 'KH001',
+      syncedCode: '',
+      normalizedCode: '',
       status: 'not_in_catalog',
       isAdjusted: false,
     };

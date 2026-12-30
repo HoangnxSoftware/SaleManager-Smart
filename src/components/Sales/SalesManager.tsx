@@ -343,8 +343,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
         (o.createdByName && String(o.createdByName).toLowerCase().includes(q)) ||
         String(creatorInfo.name || '').toLowerCase().includes(q);
 
+      const normCustCode = custCode.trim().toUpperCase();
       const isCustomerUncataloged = !customers.some(
-        (c) => String(c.code || '').trim().toUpperCase() === custCode.trim().toUpperCase() || c.id === o.customerId
+        (c) =>
+          (Boolean(normCustCode) && String(c.code || '').trim().toUpperCase() === normCustCode) ||
+          (Boolean(o.customerId) && c.id === o.customerId)
       );
       const hasUncatalogedProds = itemsList.some(
         (it) => !products.some((p) => String(p.code || '').trim().toUpperCase() === String(it.productCode || '').trim().toUpperCase())
@@ -996,7 +999,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
 
       for (const [code, itemsList] of orderGroups.entries()) {
         const first = itemsList[0] || {};
-        const rawCustCode = String(first['Mã KH'] ?? first['Mã khách hàng'] ?? 'KH001');
+        const rawCustCode = String(first['Mã KH'] ?? first['Mã khách hàng'] ?? '').trim();
         
         // Đồng bộ Mã khách hàng: loại bỏ dấu cách thừa, viết hoa, tìm khớp với danh mục
         const custMatch = matchCustomerCode(rawCustCode, customers);
@@ -1004,7 +1007,11 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
         const syncedCustCode = custMatch.syncedCode;
         const custName = cust
           ? cust.name
-          : String(first['Tên khách hàng'] || `Khách hàng ${syncedCustCode}`).trim().toUpperCase();
+          : String(
+              first['Tên khách hàng'] || (syncedCustCode ? `Khách hàng ${syncedCustCode}` : 'Khách lẻ')
+            )
+              .trim()
+              .toUpperCase();
 
         let totalPreTax = 0;
         let totalVat = 0;
@@ -1174,7 +1181,7 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
           rootCode: generateNextRootCode([...orders, ...newOrdersList], deletedOrders, nowIso),
           orderCode: code,
           orderDate: normalizedOrderDate,
-          customerId: cust?.id || `cust-imp-${syncedCustCode}`,
+          customerId: cust?.id || (syncedCustCode ? `cust-imp-${syncedCustCode}` : ''),
           customerCode: syncedCustCode,
           customerName: custName,
           customerTaxCode: String(cust?.taxCode || first['Mã số thuế'] || first['MST'] || ''),
@@ -2380,7 +2387,9 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
                       const isSelected = selectedOrderIds.includes(order.id);
                       const ordCustCode = String(order.customerCode || '').trim().toUpperCase();
                       const isCustomerUncataloged = !customers.some(
-                        (c) => String(c.code || '').trim().toUpperCase() === ordCustCode || c.id === order.customerId
+                        (c) =>
+                          (Boolean(ordCustCode) && String(c.code || '').trim().toUpperCase() === ordCustCode) ||
+                          (Boolean(order.customerId) && c.id === order.customerId)
                       );
                       const ordItems = Array.isArray(order.items) ? order.items : [];
                       const uncatalogedItemCodes = ordItems

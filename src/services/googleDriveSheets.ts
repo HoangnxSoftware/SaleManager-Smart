@@ -1302,13 +1302,13 @@ export async function loadDataFromGoogleSheets(
   // 2. Query tabs safely using each tab's actual grid bounds
   const tabQueries: Array<{ key: string; title: string; range: string }> = [];
   if (metaTab) tabQueries.push({ key: 'meta', title: metaTab, range: getReadRange(metaTab, 3, 2000) });
-  if (ordersTab) tabQueries.push({ key: 'orders', title: ordersTab, range: getReadRange(ordersTab, 21, 20000) });
-  if (customersTab) tabQueries.push({ key: 'customers', title: customersTab, range: getReadRange(customersTab, 12, 5000) });
-  if (suppliersTab) tabQueries.push({ key: 'suppliers', title: suppliersTab, range: getReadRange(suppliersTab, 10, 5000) });
-  if (productsTab) tabQueries.push({ key: 'products', title: productsTab, range: getReadRange(productsTab, 12, 5000) });
-  if (purchasesTab) tabQueries.push({ key: 'purchases', title: purchasesTab, range: getReadRange(purchasesTab, 11, 10000) });
+  if (ordersTab) tabQueries.push({ key: 'orders', title: ordersTab, range: getReadRange(ordersTab, 26, 20000) });
+  if (customersTab) tabQueries.push({ key: 'customers', title: customersTab, range: getReadRange(customersTab, 18, 5000) });
+  if (suppliersTab) tabQueries.push({ key: 'suppliers', title: suppliersTab, range: getReadRange(suppliersTab, 16, 5000) });
+  if (productsTab) tabQueries.push({ key: 'products', title: productsTab, range: getReadRange(productsTab, 17, 5000) });
+  if (purchasesTab) tabQueries.push({ key: 'purchases', title: purchasesTab, range: getReadRange(purchasesTab, 16, 10000) });
   if (purchaseDetailsTab) tabQueries.push({ key: 'purchaseDetails', title: purchaseDetailsTab, range: getReadRange(purchaseDetailsTab, 22, 30000) });
-  if (debtsTab) tabQueries.push({ key: 'debts', title: debtsTab, range: getReadRange(debtsTab, 8, 5000) });
+  if (debtsTab) tabQueries.push({ key: 'debts', title: debtsTab, range: getReadRange(debtsTab, 13, 5000) });
 
   let metaRows: string[][] = [];
   let orderRows: string[][] = [];
@@ -1432,10 +1432,18 @@ export async function loadDataFromGoogleSheets(
     });
 
     const getColIdx = (aliases: string[], fallbackIdx: number): number => {
+      // 1. Exact header match first (avoids accidental substring collision)
+      for (const a of aliases) {
+        const lower = a.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(colMap, lower)) {
+          return colMap[lower];
+        }
+      }
+      // 2. Partial match fallback
       for (const a of aliases) {
         const lower = a.toLowerCase();
         for (const [header, idx] of Object.entries(colMap)) {
-          if (header === lower || header.includes(lower)) {
+          if (header.includes(lower)) {
             return idx;
           }
         }
@@ -1443,66 +1451,74 @@ export async function loadDataFromGoogleSheets(
       return fallbackIdx;
     };
 
-    const idxCode = getColIdx(['mã đơn', 'mã đơn hàng', 'số đơn', 'số chứng từ', 'code'], 0);
-    const idxRootCode = getColIdx(['mã gốc quy chiếu', 'mã gốc', 'rootcode', 'root_code', 'root'], -1);
-    const idxDate = getColIdx(['ngày', 'ngày đơn', 'date'], 1);
-    const idxCustCode = getColIdx(['mã kh', 'mã khách hàng', 'mã khách'], 2);
-    const idxCustName = getColIdx(['tên kh', 'tên khách hàng', 'tên khách'], 3);
-    const idxTax = getColIdx(['mst', 'mã số thuế', 'tax'], 4);
-    const idxIdCard = getColIdx(['cccd', 'cmnd'], 5);
-    const idxAddr = getColIdx(['địa chỉ', 'address'], 6);
-    const idxPreTax = getColIdx(['tổng trước thuế', 'tiền hàng', 'trước thuế', 'tiền trước thuế', 'subtotal'], 7);
-    const idxDisc = getColIdx(['chiết khấu đơn', 'chiết khấu', 'giảm giá', 'discount'], 8);
-    const idxVat = getColIdx(['thuế gtgt', 'tiền thuế', 'vat'], 9);
-    const idxTotal = getColIdx(['tổng thanh toán', 'tổng tiền', 'thành tiền', 'total'], 10);
-    const idxPaid = getColIdx(['đã trả', 'đã thanh toán', 'paid'], 11);
-    const idxDebt = getColIdx(['còn nợ', 'nợ', 'debt'], 12);
-    const idxMethod = getColIdx(['pt thanh toán', 'phương thức', 'hình thức', 'payment'], 13);
-    const idxStatus = getColIdx(['trạng thái', 'tình trạng', 'status'], 14);
-    const idxCreatedByName = getColIdx(['người tạo đơn / bán hàng', 'người tạo đơn', 'người bán hàng', 'nhân viên bán hàng', 'người tạo', 'createdbyname'], -1);
-    const idxCreatedById = getColIdx(['mã người tạo', 'id người tạo', 'createdbyid'], -1);
-    const idxUpdatedByName = getColIdx(['người sửa gần nhất', 'người sửa', 'updatedbyname'], -1);
-    const idxNotes = getColIdx(['ghi chú', 'notes'], 15);
-    const idxItems = getColIdx(['chi tiết mặt hàng', 'chi tiết', 'items'], 16);
-    const idxClientId = getColIdx(['clientid'], -1);
-    const idxUpdatedAt = getColIdx(['updatedat'], -1);
-    const idxCreatedBy = getColIdx(['createdby'], -1);
-    const idxRecordId = getColIdx(['recordid'], -1);
+    const isFirstRowHeader = headerRow.some((h) =>
+      /mã đơn|mã kh|tên kh|mã gốc|ngày|mst|cccd|địa chỉ|ordercode/i.test(String(h || '').trim())
+    );
 
-    const firstCell = String(headerRow[idxCode] !== undefined ? headerRow[idxCode] : (headerRow[0] || '')).trim().toLowerCase();
-    const isFirstRowHeader = /mã|stt|ngày|code|date|đơn/i.test(firstCell);
+    const resolveCol = (aliases: string[], legacyIdx: number): number =>
+      getColIdx(aliases, isFirstRowHeader ? -1 : legacyIdx);
+
+    const idxCode = resolveCol(['mã đơn', 'mã đơn hàng', 'số đơn', 'số chứng từ', 'ordercode', 'code'], 0);
+    const idxRootCode = resolveCol(['mã gốc quy chiếu', 'mã gốc', 'rootcode', 'root_code', 'root'], -1);
+    const idxDate = resolveCol(['ngày', 'ngày đơn', 'orderdate', 'date'], 1);
+    const idxCustCode = resolveCol(['mã kh', 'mã khách hàng', 'mã khách', 'customercode'], 2);
+    const idxCustName = resolveCol(['tên kh', 'tên khách hàng', 'tên khách', 'customername'], 3);
+    const idxTax = resolveCol(['mst', 'mã số thuế', 'tax'], 4);
+    const idxIdCard = resolveCol(['cccd', 'cmnd'], 5);
+    const idxAddr = resolveCol(['địa chỉ', 'address'], 6);
+    const idxPreTax = resolveCol(['tổng trước thuế', 'tiền hàng', 'trước thuế', 'tiền trước thuế', 'subtotal'], 7);
+    const idxDisc = resolveCol(['chiết khấu đơn', 'chiết khấu', 'giảm giá', 'discount'], 8);
+    const idxVat = resolveCol(['thuế gtgt', 'tiền thuế', 'vat'], 9);
+    const idxTotal = resolveCol(['tổng thanh toán', 'tổng tiền', 'thành tiền', 'total'], 10);
+    const idxPaid = resolveCol(['đã trả', 'đã thanh toán', 'paid'], 11);
+    const idxDebt = resolveCol(['còn nợ', 'nợ', 'debt'], 12);
+    const idxMethod = resolveCol(['pt thanh toán', 'phương thức', 'hình thức', 'payment'], 13);
+    const idxStatus = resolveCol(['trạng thái giao', 'trạng thái', 'tình trạng', 'status'], 14);
+    const idxCreatedByName = resolveCol(['người tạo đơn / bán hàng', 'người tạo đơn', 'người bán hàng', 'nhân viên bán hàng', 'người tạo', 'createdbyname'], -1);
+    const idxCreatedById = resolveCol(['mã người tạo', 'id người tạo', 'createdbyid'], -1);
+    const idxUpdatedByName = resolveCol(['người sửa gần nhất', 'người sửa', 'updatedbyname'], -1);
+    const idxNotes = resolveCol(['ghi chú', 'notes'], 15);
+    const idxItems = resolveCol(['chi tiết mặt hàng (json)', 'chi tiết mặt hàng', 'chi tiết', 'items'], 16);
+    const idxClientId = resolveCol(['clientid'], -1);
+    const idxUpdatedAt = resolveCol(['updatedat'], -1);
+    const idxCreatedBy = resolveCol(['createdby'], -1);
+    const idxRecordId = resolveCol(['recordid'], -1);
+
     const startRowIdx = isFirstRowHeader ? 1 : 0;
 
     for (let i = startRowIdx; i < orderRows.length; i++) {
       const r = orderRows[i];
       if (!r || r.length === 0) continue;
 
-      let code = String(r[idxCode] !== undefined ? r[idxCode] : (r[0] || '')).trim();
+      const readStr = (idx: number): string => (idx >= 0 ? String(r[idx] ?? '').trim() : '');
+      const readRaw = (idx: number): any => (idx >= 0 ? r[idx] : undefined);
+
+      let code = readStr(idxCode);
       // If code is empty or literally the header
       if (!code || /^(mã đơn|mã đơn hàng|stt|code)$/i.test(code)) {
-        // If col 1 has an order code
-        if (r[1] && !/^(mã đơn|stt)$/i.test(String(r[1]))) {
+        if (!isFirstRowHeader && r[1] && !/^(mã đơn|stt)$/i.test(String(r[1]))) {
           code = String(r[1]).trim();
         } else {
           continue;
         }
       }
 
-      const ordDate = String(r[idxDate] || r[1] || '').trim() || new Date().toISOString().slice(0, 10);
-      const rootCode = idxRootCode !== -1 && r[idxRootCode] ? String(r[idxRootCode]).trim() : '';
-      const custCode = String(r[idxCustCode] || r[2] || '').trim();
-      const custName = String(r[idxCustName] || r[3] || '').trim();
-      const custTax = String(r[idxTax] || r[4] || '').trim();
-      const custCard = String(r[idxIdCard] || r[5] || '').trim();
-      const custAddr = String(r[idxAddr] || r[6] || '').trim();
-      const preTax = Number(r[idxPreTax] !== undefined ? r[idxPreTax] : r[7]) || 0;
-      const ordDisc = Number(r[idxDisc] !== undefined ? r[idxDisc] : r[8]) || 0;
-      const vat = Number(r[idxVat] !== undefined ? r[idxVat] : r[9]) || 0;
-      const tot = Number(r[idxTotal] !== undefined ? r[idxTotal] : r[10]) || 0;
-      const paid = Number(r[idxPaid] !== undefined ? r[idxPaid] : r[11]) || 0;
-      const debt = Number(r[idxDebt] !== undefined ? r[idxDebt] : r[12]) || 0;
-      const pMethod = parsePaymentMethod(r[idxMethod] !== undefined ? r[idxMethod] : r[13]);
-      const rawStatusStr = String((r[idxStatus] !== undefined ? r[idxStatus] : r[14]) || 'pending').trim().toLowerCase();
+      // Strictly read each cell from its matched column — NEVER fall back to an adjacent column when empty!
+      const ordDate = readStr(idxDate) || new Date().toISOString().slice(0, 10);
+      const rootCode = readStr(idxRootCode);
+      const custCode = readStr(idxCustCode);
+      const custName = readStr(idxCustName);
+      const custTax = readStr(idxTax);
+      const custCard = readStr(idxIdCard);
+      const custAddr = readStr(idxAddr);
+      const preTax = Number(readRaw(idxPreTax)) || 0;
+      const ordDisc = Number(readRaw(idxDisc)) || 0;
+      const vat = Number(readRaw(idxVat)) || 0;
+      const tot = Number(readRaw(idxTotal)) || 0;
+      const paid = Number(readRaw(idxPaid)) || 0;
+      const debt = Number(readRaw(idxDebt)) || 0;
+      const pMethod = parsePaymentMethod(readRaw(idxMethod));
+      const rawStatusStr = (readStr(idxStatus) || 'pending').toLowerCase();
       const dStatus: any =
         rawStatusStr === 'undeliverable' || rawStatusStr.includes('không giao được') || rawStatusStr.includes('kgd')
           ? 'undeliverable'
@@ -1513,13 +1529,13 @@ export async function loadDataFromGoogleSheets(
           : rawStatusStr === 'delivering' || rawStatusStr.includes('đang giao')
           ? 'delivering'
           : 'pending';
-      const createdByName = idxCreatedByName !== -1 && r[idxCreatedByName] ? String(r[idxCreatedByName]).trim() : '';
-      const createdById = idxCreatedById !== -1 && r[idxCreatedById] ? String(r[idxCreatedById]).trim() : '';
-      const updatedByName = idxUpdatedByName !== -1 && r[idxUpdatedByName] ? String(r[idxUpdatedByName]).trim() : '';
-      const notes = String((r[idxNotes] !== undefined ? r[idxNotes] : r[15]) || '');
+      const createdByName = readStr(idxCreatedByName);
+      const createdById = readStr(idxCreatedById);
+      const updatedByName = readStr(idxUpdatedByName);
+      const notes = idxNotes >= 0 ? String(r[idxNotes] ?? '') : '';
 
       let items: any[] = [];
-      const itemsRaw = r[idxItems] !== undefined ? r[idxItems] : r[16];
+      const itemsRaw = readRaw(idxItems);
       if (itemsRaw) {
         try {
           const parsedItems = JSON.parse(itemsRaw);
@@ -1629,6 +1645,22 @@ export async function loadDataFromGoogleSheets(
         notes: String(r[8] || ''),
         createdAt: String(r[9] || new Date().toISOString().slice(0, 10)),
       });
+    }
+  }
+
+  // Link parsed orders to exact Customer IDs from the Customers tab (by customerCode)
+  if (parsedSheetCustomers.length > 0 && parsedSheetOrders.length > 0) {
+    const custByCode = new Map<string, Customer>();
+    for (const c of parsedSheetCustomers) {
+      const k = String(c.code || '').trim().toUpperCase();
+      if (k && !custByCode.has(k)) custByCode.set(k, c);
+    }
+    for (const ord of parsedSheetOrders) {
+      const k = String(ord.customerCode || '').trim().toUpperCase();
+      const matched = k ? custByCode.get(k) : undefined;
+      if (matched) {
+        ord.customerId = matched.id;
+      }
     }
   }
 

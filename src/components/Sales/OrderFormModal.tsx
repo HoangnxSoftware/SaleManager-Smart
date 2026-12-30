@@ -259,19 +259,24 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       setSelectedRuleId(activeRuleId);
       setOrderCode(initialOrder.orderCode);
       setOrderDate(initialOrder.orderDate);
-      const cust = customers.find((c) => c.id === initialOrder.customerId) || {
-        id: initialOrder.customerId,
-        code: initialOrder.customerCode,
-        name: initialOrder.customerName,
-        shortName: initialOrder.customerName,
-        taxCode: initialOrder.customerTaxCode,
-        phone: '',
-        address: initialOrder.customerAddress,
-        type: 'personal',
-        idCard: initialOrder.customerIdCard,
-        notes: '',
-        createdAt: '',
-      };
+      const initCustCode = String(initialOrder.customerCode || '').trim().toUpperCase();
+      const cust =
+        customers.find((c) => Boolean(initialOrder.customerId) && c.id === initialOrder.customerId) ||
+        customers.find(
+          (c) => Boolean(initCustCode) && String(c.code || '').trim().toUpperCase() === initCustCode
+        ) || {
+          id: initialOrder.customerId,
+          code: initialOrder.customerCode,
+          name: initialOrder.customerName,
+          shortName: initialOrder.customerName,
+          taxCode: initialOrder.customerTaxCode,
+          phone: '',
+          address: initialOrder.customerAddress,
+          type: 'personal',
+          idCard: initialOrder.customerIdCard,
+          notes: '',
+          createdAt: '',
+        };
       setSelectedCustomer(cust);
       setCustomerSearchTerm(`${cust.name} (${cust.code})`);
       setItems([...initialOrder.items]);
@@ -507,6 +512,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
         (c.softwareCode && c.softwareCode.toLowerCase().includes(q)) ||
         (c.reconciliationName && c.reconciliationName.toLowerCase().includes(q)) ||
         (c.address && c.address.toLowerCase().includes(q)) ||
+        (c.idCard && c.idCard.toLowerCase().includes(q)) ||
         c.taxCode.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q)
     ).slice(0, 8);
