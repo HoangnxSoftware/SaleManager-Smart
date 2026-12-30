@@ -47,7 +47,11 @@ import {
   GoogleDriveConnectionState,
   GoogleDriveConnectionError,
 } from './services/googleDriveSheets';
-import { executeDeltaOperation } from './services/deltaSyncTransport';
+import {
+  executeDeltaOperation,
+  executeDeltaBatch,
+  invalidateDeltaCache,
+} from './services/deltaSyncTransport';
 import {
   stampRecordForSync,
   mergeAppDataWithServer,
@@ -293,7 +297,83 @@ export default function App() {
     []
   );
 
-  // Configure and hydrate the single sequential delta sync queue worker
+  // Helper: batch update syncStatus/syncError in ONE single React render
+  const applyBatchRecordSyncStatus = useCallback(
+    (
+      ops: SyncQueueOperation[],
+      status: SyncStatus,
+      error?: string,
+      serverUpdatedAt?: string
+    ) => {
+      if (ops.length === 0) return;
+      if (status === 'synced') {
+        lastLocalWriteAtRef.current = Date.now();
+        lastDriveModifiedTimeRef.current = null;
+      }
+
+      const byEntity = new Map<SyncEntityType, { cids: Set<string>; rids: Set<string> }>();
+      let hasDeleteSynced = false;
+      for (const op of ops) {
+        if (op.action === 'delete') {
+          if (status === 'synced') hasDeleteSynced = true;
+          continue;
+        }
+        let bucket = byEntity.get(op.entity);
+        if (!bucket) {
+          bucket = { cids: new Set(), rids: new Set() };
+          byEntity.set(op.entity, bucket);
+        }
+        if (op.clientId) bucket.cids.add(op.clientId);
+        if (op.recordId) bucket.rids.add(op.recordId);
+      }
+
+      if (byEntity.size === 0 && !hasDeleteSynced) return;
+
+      setData((prev) => {
+        const dbMatch = ops.some(
+          (op) => !op.databaseId || !prev.databaseId || op.databaseId === prev.databaseId
+        );
+        if (!dbMatch) return prev;
+
+        let anyChanged = false;
+        const next: AppData = { ...prev };
+
+        byEntity.forEach(({ cids, rids }, entity) => {
+          const key = getEntityArrayKey(entity);
+          const list = (prev[key] || []) as any[];
+          let listChanged = false;
+          const nextList = list.map((rec) => {
+            const matchClient = rec.clientId && cids.has(rec.clientId);
+            const matchId = rec.id && rids.has(rec.id);
+            if (matchClient || matchId) {
+              listChanged = true;
+              return {
+                ...rec,
+                syncStatus: status,
+                syncError: error,
+                ...(serverUpdatedAt && status === 'synced' ? { lastServerSyncedAt: serverUpdatedAt } : {}),
+              };
+            }
+            return rec;
+          });
+          if (listChanged) {
+            (next as any)[key] = nextList;
+            anyChanged = true;
+          }
+        });
+
+        if (!anyChanged && !hasDeleteSynced) return prev;
+        if (status === 'synced') {
+          next.lastSyncedAt = serverUpdatedAt || new Date().toISOString();
+          next.syncSource = 'google_drive';
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Configure and hydrate the batched delta sync queue worker
   useEffect(() => {
     syncQueue.configure({
       canRun: () => {
@@ -309,18 +389,29 @@ export default function App() {
         const token = await getAccessToken();
         return executeDeltaOperation(op, cur.settings, token, cur.spreadsheetId);
       },
+      batchExecutor: async (ops) => {
+        const cur = latestDataRef.current;
+        const token = await getAccessToken();
+        return executeDeltaBatch(ops, cur.settings, token, cur.spreadsheetId);
+      },
       onOpStatusChange: (op, status, error) => {
         applyRecordSyncStatus(op, status, error);
       },
+      onOpsStatusChange: (ops, status, error) => {
+        applyBatchRecordSyncStatus(ops, status, error);
+      },
       onOpSynced: (op, serverUpdatedAt) => {
         applyRecordSyncStatus(op, 'synced', undefined, serverUpdatedAt);
+      },
+      onOpsSynced: (ops, serverUpdatedAt) => {
+        applyBatchRecordSyncStatus(ops, 'synced', undefined, serverUpdatedAt);
       },
     });
 
     void syncQueue.hydrate(selectedDbId).then(() => {
       setSyncQueueSnap(syncQueue.getSnapshot(selectedDbId));
     });
-  }, [applyRecordSyncStatus]);
+  }, [applyRecordSyncStatus, applyBatchRecordSyncStatus]);
 
   useEffect(() => {
     const unsub = syncQueue.subscribe((snap) => {
@@ -1815,6 +1906,9 @@ export default function App() {
         }
 
         if (isNewerRemote || isRollback || isDriveModifiedExternally) {
+          if (isRollback || isDriveModifiedExternally) {
+            invalidateDeltaCache(data.spreadsheetId!);
+          }
           const restored = await loadDataFromGoogleSheets(token, data.spreadsheetId!);
           if (restored) {
             const pendingOps = syncQueue.getOps(selectedDbId);
@@ -2037,6 +2131,7 @@ export default function App() {
 
       const restored = await loadDataFromGoogleSheets(token, data.spreadsheetId);
       if (restored) {
+        invalidateDeltaCache(data.spreadsheetId);
         const pendingOps = syncQueue.getOps(selectedDbId);
         const updated = mergeAppDataWithServer(restored, data, pendingOps, {
           authoritativeServer: true,
@@ -2116,6 +2211,7 @@ export default function App() {
       if (token && data.spreadsheetId) {
         const remote = await loadDataFromGoogleSheets(token, data.spreadsheetId);
         if (remote) {
+          invalidateDeltaCache(data.spreadsheetId);
           const pendingOps = syncQueue.getOps(selectedDbId);
           const merged = mergeAppDataWithServer(remote, latestDataRef.current, pendingOps, {
             authoritativeServer: true,
@@ -2726,6 +2822,7 @@ export default function App() {
                 })
               : restoredData;
             lastDriveModifiedTimeRef.current = null;
+            invalidateDeltaCache(finalPullData.spreadsheetId);
             skipNextAutoPushRef.current = true;
             setData(finalPullData);
             saveData(finalPullData, selectedDbId);

@@ -377,23 +377,33 @@ export interface SyncQueueSnapshot {
   isProcessing: boolean;
 }
 
-export type SyncQueueExecutor = (op: SyncQueueOperation) => Promise<{
+export interface SyncQueueOpResult {
   ok: boolean;
   busy?: boolean;
   error?: string;
   serverUpdatedAt?: string;
-}>;
+}
+
+export type SyncQueueExecutor = (op: SyncQueueOperation) => Promise<SyncQueueOpResult>;
+export type SyncQueueBatchExecutor = (
+  ops: SyncQueueOperation[]
+) => Promise<Map<string, SyncQueueOpResult>>;
 
 export interface SyncQueueCallbacks {
   executor: SyncQueueExecutor;
+  batchExecutor?: SyncQueueBatchExecutor;
   canRun?: () => boolean;
   onOpStatusChange?: (op: SyncQueueOperation, status: SyncStatus, error?: string) => void;
+  onOpsStatusChange?: (ops: SyncQueueOperation[], status: SyncStatus, error?: string) => void;
   onOpSynced?: (op: SyncQueueOperation, serverUpdatedAt?: string) => void;
+  onOpsSynced?: (ops: SyncQueueOperation[], serverUpdatedAt?: string) => void;
 }
 
 const MAX_AUTO_RETRIES = 8;
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 60000;
+const MAX_BATCH_SIZE = 100;
+const KICK_COALESCE_MS = 80;
 
 function computeBackoffMs(retryCount: number): number {
   const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, Math.max(0, retryCount - 1)));
@@ -412,6 +422,7 @@ class SyncQueueManager {
   private isLoaded = false;
   private isProcessing = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private kickTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<(snap: SyncQueueSnapshot) => void>();
   private callbacks: SyncQueueCallbacks | null = null;
   private onlineListenerAttached = false;
@@ -548,7 +559,7 @@ class SyncQueueManager {
       this.callbacks?.onOpStatusChange?.(updatedOp, 'pending');
       this.notify();
       if (params.autoKick !== false) {
-        void this.kick();
+        this.scheduleKick();
       }
       return updatedOp;
     }
@@ -577,9 +588,20 @@ class SyncQueueManager {
     this.notify();
 
     if (params.autoKick !== false) {
-      void this.kick();
+      this.scheduleKick();
     }
     return newOp;
+  }
+
+  private scheduleKick(delayMs: number = KICK_COALESCE_MS): void {
+    if (this.isProcessing) return;
+    if (this.kickTimer) {
+      clearTimeout(this.kickTimer);
+    }
+    this.kickTimer = setTimeout(() => {
+      this.kickTimer = null;
+      void this.kick();
+    }, delayMs);
   }
 
   /**
@@ -618,6 +640,10 @@ class SyncQueueManager {
    * Starts the single sequential worker loop if not already running.
    */
   public async kick(): Promise<void> {
+    if (this.kickTimer) {
+      clearTimeout(this.kickTimer);
+      this.kickTimer = null;
+    }
     if (this.isProcessing) return;
     if (!this.callbacks) return;
     if (this.callbacks.canRun && !this.callbacks.canRun()) return;
@@ -643,13 +669,12 @@ class SyncQueueManager {
         }
 
         const now = Date.now();
-        // Strictly FIFO sequential processing
-        const nextIdx = this.ops.findIndex(
+        // Strictly FIFO starting from the earliest ready pending op
+        const firstIdx = this.ops.findIndex(
           (op) => op.status === 'pending' && (!op.nextRetryAt || op.nextRetryAt <= now)
         );
 
-        if (nextIdx === -1) {
-          // Check if any pending op is waiting for its backoff timer
+        if (firstIdx === -1) {
           const waitingOps = this.ops.filter(
             (op) => op.status === 'pending' && op.nextRetryAt && op.nextRetryAt > now
           );
@@ -659,59 +684,136 @@ class SyncQueueManager {
           break;
         }
 
-        const op = this.ops[nextIdx];
-        op.status = 'syncing';
-        await idbSaveSyncQueueOp(op);
-        this.callbacks.onOpStatusChange?.(op, 'syncing');
-        this.notify();
-
-        let result: { ok: boolean; busy?: boolean; error?: string; serverUpdatedAt?: string };
-        try {
-          result = await this.callbacks.executor(op);
-        } catch (err: any) {
-          result = { ok: false, error: err?.message || 'Lỗi kết nối khi đồng bộ' };
+        // Batch ready ops sharing the same (databaseId, spreadsheetId, entity)
+        const anchor = this.ops[firstIdx];
+        const batch: SyncQueueOperation[] = [];
+        if (this.callbacks.batchExecutor) {
+          for (const op of this.ops) {
+            if (batch.length >= MAX_BATCH_SIZE) break;
+            if (
+              op.status === 'pending' &&
+              (!op.nextRetryAt || op.nextRetryAt <= now) &&
+              op.databaseId === anchor.databaseId &&
+              (op.spreadsheetId || '') === (anchor.spreadsheetId || '') &&
+              op.entity === anchor.entity
+            ) {
+              batch.push(op);
+            }
+          }
+        } else {
+          batch.push(anchor);
         }
 
-        if (result.ok) {
-          // Remove from queue — idempotently succeeded
-          this.ops = this.ops.filter((item) => item.opId !== op.opId);
-          await idbDeleteSyncQueueOp(op.opId);
+        // Mark batch as syncing in parallel
+        for (const op of batch) {
+          op.status = 'syncing';
+        }
+        await Promise.all(batch.map((op) => idbSaveSyncQueueOp(op)));
+        if (this.callbacks.onOpsStatusChange) {
+          this.callbacks.onOpsStatusChange(batch, 'syncing');
+        } else if (this.callbacks.onOpStatusChange) {
+          batch.forEach((op) => this.callbacks!.onOpStatusChange!(op, 'syncing'));
+        }
+        this.notify();
 
-          // Only mark record 'synced' if no newer pending op arrived for the same record
-          const hasNewerOp = this.ops.some(
-            (item) =>
-              item.databaseId === op.databaseId &&
-              item.entity === op.entity &&
-              item.clientId === op.clientId
-          );
-          if (!hasNewerOp) {
-            this.callbacks.onOpSynced?.(op, result.serverUpdatedAt);
-          }
-          this.notify();
-        } else {
-          op.retryCount += 1;
-          op.lastError = result.error || (result.busy ? 'Server đang bận xử lý' : 'Lỗi đồng bộ');
-
-          if (op.retryCount >= MAX_AUTO_RETRIES && !result.busy) {
-            op.status = 'failed';
-            op.nextRetryAt = undefined;
-            await idbSaveSyncQueueOp(op);
-            this.callbacks.onOpStatusChange?.(op, 'failed', op.lastError);
-            this.notify();
+        let resultMap: Map<string, SyncQueueOpResult>;
+        try {
+          if (this.callbacks.batchExecutor) {
+            resultMap = await this.callbacks.batchExecutor(batch);
           } else {
-            const delay = computeBackoffMs(op.retryCount);
-            op.status = 'pending';
-            op.nextRetryAt = Date.now() + delay;
-            await idbSaveSyncQueueOp(op);
-            this.callbacks.onOpStatusChange?.(op, 'pending', op.lastError);
-            this.notify();
-            // Wait briefly for busy/transient single retry? Better to schedule timer so UI remains snappy.
-            earliestNextRetry = earliestNextRetry
-              ? Math.min(earliestNextRetry, op.nextRetryAt)
-              : op.nextRetryAt;
-            // Break only if this op is blocking queue order (or continue other ops? Keep FIFO strict!)
-            break;
+            const single = await this.callbacks.executor(batch[0]);
+            resultMap = new Map([[batch[0].opId, single]]);
           }
+        } catch (err: any) {
+          const fallbackErr: SyncQueueOpResult = {
+            ok: false,
+            error: err?.message || 'Lỗi kết nối khi đồng bộ',
+          };
+          resultMap = new Map(batch.map((op) => [op.opId, fallbackErr]));
+        }
+
+        const succeededOps: SyncQueueOperation[] = [];
+        const failedFinalOps: SyncQueueOperation[] = [];
+        const retryOps: SyncQueueOperation[] = [];
+        const succeededIds = new Set<string>();
+        let latestServerTime: string | undefined;
+        let hitRateLimit = false;
+
+        for (const op of batch) {
+          const res = resultMap.get(op.opId) || { ok: false, error: 'Không có phản hồi đồng bộ' };
+          if (res.ok) {
+            succeededOps.push(op);
+            succeededIds.add(op.opId);
+            if (res.serverUpdatedAt) latestServerTime = res.serverUpdatedAt;
+          } else {
+            op.retryCount += 1;
+            op.lastError = res.error || (res.busy ? 'Server đang bận xử lý' : 'Lỗi đồng bộ');
+            if (res.busy) hitRateLimit = true;
+            if (op.retryCount >= MAX_AUTO_RETRIES && !res.busy) {
+              op.status = 'failed';
+              op.nextRetryAt = undefined;
+              failedFinalOps.push(op);
+            } else {
+              const delay = computeBackoffMs(op.retryCount);
+              op.status = 'pending';
+              op.nextRetryAt = Date.now() + delay;
+              retryOps.push(op);
+              earliestNextRetry = earliestNextRetry
+                ? Math.min(earliestNextRetry, op.nextRetryAt)
+                : op.nextRetryAt;
+            }
+          }
+        }
+
+        if (succeededOps.length > 0) {
+          this.ops = this.ops.filter((item) => !succeededIds.has(item.opId));
+          await Promise.all(succeededOps.map((op) => idbDeleteSyncQueueOp(op.opId)));
+
+          // Only mark records 'synced' if no newer pending op arrived for the same record
+          const toMarkSynced = succeededOps.filter(
+            (op) =>
+              !this.ops.some(
+                (item) =>
+                  item.databaseId === op.databaseId &&
+                  item.entity === op.entity &&
+                  item.clientId === op.clientId
+              )
+          );
+          if (toMarkSynced.length > 0) {
+            if (this.callbacks.onOpsSynced) {
+              this.callbacks.onOpsSynced(toMarkSynced, latestServerTime);
+            } else if (this.callbacks.onOpSynced) {
+              toMarkSynced.forEach((op) => this.callbacks!.onOpSynced!(op, latestServerTime));
+            }
+          }
+        }
+
+        if (failedFinalOps.length > 0) {
+          await Promise.all(failedFinalOps.map((op) => idbSaveSyncQueueOp(op)));
+          if (this.callbacks.onOpsStatusChange) {
+            this.callbacks.onOpsStatusChange(failedFinalOps, 'failed', failedFinalOps[0].lastError);
+          } else if (this.callbacks.onOpStatusChange) {
+            failedFinalOps.forEach((op) =>
+              this.callbacks!.onOpStatusChange!(op, 'failed', op.lastError)
+            );
+          }
+        }
+
+        if (retryOps.length > 0) {
+          await Promise.all(retryOps.map((op) => idbSaveSyncQueueOp(op)));
+          if (this.callbacks.onOpsStatusChange) {
+            this.callbacks.onOpsStatusChange(retryOps, 'pending', retryOps[0].lastError);
+          } else if (this.callbacks.onOpStatusChange) {
+            retryOps.forEach((op) =>
+              this.callbacks!.onOpStatusChange!(op, 'pending', op.lastError)
+            );
+          }
+        }
+
+        this.notify();
+
+        if (hitRateLimit || retryOps.length > 0) {
+          break;
         }
       }
     } finally {

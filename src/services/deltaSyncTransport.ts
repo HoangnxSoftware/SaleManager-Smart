@@ -134,6 +134,93 @@ const LEGACY_KEY_HEADERS: Record<SyncEntityType, string[]> = {
   debtPayment: ['mã phiếu', 'code'],
 };
 
+const ORDER_DETAILS_TAB = 'OrderDetails';
+const ORDER_DETAILS_BASE_HEADERS = [
+  'STT',
+  'Mã đơn',
+  'Ngày tháng',
+  'Mã khách hàng',
+  'Tên khách hàng',
+  'MST',
+  'CCCD',
+  'Địa chỉ',
+  'Mã HH',
+  'Tên HH',
+  'ĐVT_Bán',
+  'Số lượng',
+  'Đơn giá bán trước thuế',
+  'Thành tiền từng mặt hàng',
+  'Chiết khấu giảm giá từng mặt hàng',
+  'Thuế suất GTGT từng mặt hàng (%)',
+  'Thuế GTGT từng mặt hàng',
+  'Tổng TT từng mặt hàng',
+  'Tổng thành tiền đơn hàng',
+  'Chiết khấu giảm giá tổng đơn hàng',
+  'Tổng thuế GTGT',
+  'Tổng tiền thanh toán',
+  'Đơn giá bán sau thuế',
+  'Phương thức thanh toán',
+];
+const ORDER_DETAILS_META_HEADERS = ['Mã gốc quy chiếu', 'clientId', 'recordId', 'updatedAt'];
+
+const PURCHASE_DETAILS_TAB = 'PurchaseDetails';
+const PURCHASE_DETAILS_BASE_HEADERS = [
+  'STT',
+  'Mã phiếu (Bill No)',
+  'Ngày nhập',
+  'MST',
+  'Đơn vị CC',
+  'Tên Đơn vị CC',
+  'Mã HH',
+  'Tên Hàng Hóa',
+  'ĐVT_Mua',
+  'Số lượng',
+  'Đơn giá nhập',
+  'Thành tiền',
+  'Thuế %',
+  'Tiền thuế GTGT',
+  'Thành tiền tổng Bill',
+  'Tổng thuế GTGT',
+  'TT thanh toán',
+  'SL nhập lũy kế',
+];
+const PURCHASE_DETAILS_META_HEADERS = ['clientId', 'recordId', 'updatedAt'];
+
+interface SheetPropertiesInfo {
+  sheetId: number;
+  title: string;
+  gridProperties?: { rowCount: number; columnCount: number };
+}
+
+interface SpreadsheetDeltaCache {
+  fetchedAt: number;
+  sheets: SheetPropertiesInfo[];
+  headersByTab: Map<string, string[]>;
+  metaLastSyncedAtRow: number | null; // 1-based
+  metaDeletedOrdersRow: number | null; // 1-based
+}
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const spreadsheetCacheMap = new Map<string, SpreadsheetDeltaCache>();
+
+export function invalidateDeltaCache(spreadsheetId?: string): void {
+  if (spreadsheetId) {
+    spreadsheetCacheMap.delete(spreadsheetId);
+  } else {
+    spreadsheetCacheMap.clear();
+  }
+}
+
+function getCache(spreadsheetId: string): SpreadsheetDeltaCache | null {
+  const entry = spreadsheetCacheMap.get(spreadsheetId);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > CACHE_TTL_MS) {
+    spreadsheetCacheMap.delete(spreadsheetId);
+    return null;
+  }
+  return entry;
+}
+
 function safeCell(val: any): string {
   if (val === null || val === undefined) return '';
   const s = String(val);
@@ -142,6 +229,10 @@ function safeCell(val: any): string {
 
 function norm(h: string): string {
   return String(h || '').trim().toLowerCase();
+}
+
+function escapeTab(tabName: string): string {
+  return `'${tabName.replace(/'/g, "''")}'`;
 }
 
 function findHeaderIdx(headers: string[], aliases: string[]): number {
@@ -159,6 +250,26 @@ function getLegacyCode(entity: SyncEntityType, record: any): string {
   if (entity === 'order') return String(record.orderCode || '').trim();
   if (entity === 'purchase') return String(record.billNo || '').trim();
   return String(record.code || '').trim();
+}
+
+function buildDescendingRowRanges(rowNumbers: number[]): Array<{ startIndex: number; endIndex: number }> {
+  const uniqueSortedDesc = Array.from(new Set(rowNumbers.filter((r) => r >= 2))).sort((a, b) => b - a);
+  if (uniqueSortedDesc.length === 0) return [];
+  const ranges: Array<{ startIndex: number; endIndex: number }> = [];
+  let rangeEnd = uniqueSortedDesc[0];
+  let rangeStart = uniqueSortedDesc[0];
+  for (let i = 1; i < uniqueSortedDesc.length; i++) {
+    const r = uniqueSortedDesc[i];
+    if (r === rangeStart - 1) {
+      rangeStart = r;
+    } else {
+      ranges.push({ startIndex: rangeStart - 1, endIndex: rangeEnd });
+      rangeStart = r;
+      rangeEnd = r;
+    }
+  }
+  ranges.push({ startIndex: rangeStart - 1, endIndex: rangeEnd });
+  return ranges;
 }
 
 function buildRowForHeaders(
@@ -322,9 +433,6 @@ export async function pingAppsScriptUrl(
   }
 }
 
-/**
- * Primary transport: sends ONE delta record operation to Google Apps Script (LockService-safe).
- */
 async function executeViaAppsScript(
   op: SyncQueueOperation,
   url: string,
@@ -334,7 +442,6 @@ async function executeViaAppsScript(
   try {
     const res = await fetch(url.trim(), {
       method: 'POST',
-      // Use text/plain to skip CORS OPTIONS preflight against Google Apps Script Web Apps
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: op.action,
@@ -379,41 +486,675 @@ async function executeViaAppsScript(
   }
 }
 
-/**
- * Fallback transport: Direct Google Sheets API v4 single-row delta upsert/delete.
- * STRICT RULE: NEVER calls batchClear and NEVER overwrites full tables!
- */
-async function executeViaSheetsApiDelta(
-  op: SyncQueueOperation,
+async function ensureSpreadsheetCache(
   accessToken: string,
   spreadsheetId: string
-): Promise<DeltaExecuteResult> {
-  const tabName = ENTITY_TAB_MAP[op.entity];
-  const requiredHeaders = ENTITY_HEADERS_MAP[op.entity];
-  const escapedTab = `'${tabName.replace(/'/g, "''")}'`;
+): Promise<{ cache?: SpreadsheetDeltaCache; error?: DeltaExecuteResult }> {
+  const existing = getCache(spreadsheetId);
+  if (existing) return { cache: existing };
 
-  try {
-    // 1. Fetch spreadsheet tab metadata to locate sheetId and verify tab exists
-    const metaRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`,
+  const metaRes = await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (metaRes.status === 429 || metaRes.status === 503) {
+    return { error: { ok: false, busy: true, error: 'Google Sheets API đang giới hạn tần suất' } };
+  }
+  if (!metaRes.ok) {
+    return { error: { ok: false, error: `Lỗi đọc cấu trúc Google Sheets (${metaRes.status})` } };
+  }
+  const metaJson = await metaRes.json();
+  const sheets = ((metaJson.sheets || []) as Array<{ properties: SheetPropertiesInfo }>).map(
+    (s) => s.properties
+  );
+  const cache: SpreadsheetDeltaCache = {
+    fetchedAt: Date.now(),
+    sheets,
+    headersByTab: new Map(),
+    metaLastSyncedAtRow: null,
+    metaDeletedOrdersRow: null,
+  };
+  spreadsheetCacheMap.set(spreadsheetId, cache);
+  return { cache };
+}
+
+async function ensureTabExists(
+  accessToken: string,
+  spreadsheetId: string,
+  cache: SpreadsheetDeltaCache,
+  tabName: string,
+  minCols: number
+): Promise<{ sheet?: SheetPropertiesInfo; error?: DeltaExecuteResult }> {
+  const found = cache.sheets.find((s) => s.title === tabName);
+  if (found) return { sheet: found };
+
+  const addRes = await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requests: [
+          {
+            addSheet: {
+              properties: {
+                title: tabName,
+                gridProperties: { rowCount: 1000, columnCount: Math.max(26, minCols) },
+              },
+            },
+          },
+        ],
+      }),
+    }
+  );
+  if (addRes.status === 429 || addRes.status === 503) {
+    return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+  }
+  if (!addRes.ok) {
+    return { error: { ok: false, error: `Không thể tạo sheet '${tabName}'` } };
+  }
+  const addJson = await addRes.json();
+  const props = addJson.replies?.[0]?.addSheet?.properties as SheetPropertiesInfo | undefined;
+  if (props) {
+    cache.sheets.push(props);
+  }
+  return { sheet: props };
+}
+
+async function ensureColumnCapacity(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetInfo: SheetPropertiesInfo,
+  neededCols: number
+): Promise<boolean> {
+  const current = sheetInfo.gridProperties?.columnCount || 26;
+  if (neededCols <= current) return true;
+  const expandRes = await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requests: [
+          {
+            appendDimension: {
+              sheetId: sheetInfo.sheetId,
+              dimension: 'COLUMNS',
+              length: neededCols - current,
+            },
+          },
+        ],
+      }),
+    }
+  );
+  if (!expandRes.ok) return false;
+  if (!sheetInfo.gridProperties) {
+    sheetInfo.gridProperties = { rowCount: 1000, columnCount: neededCols };
+  } else {
+    sheetInfo.gridProperties.columnCount = neededCols;
+  }
+  return true;
+}
+
+async function ensureTabHeaders(
+  accessToken: string,
+  spreadsheetId: string,
+  cache: SpreadsheetDeltaCache,
+  sheetInfo: SheetPropertiesInfo,
+  requiredHeaders: string[],
+  allowWriteMissing: boolean
+): Promise<{ headers?: string[]; error?: DeltaExecuteResult }> {
+  const tabName = sheetInfo.title;
+  const escaped = escapeTab(tabName);
+  let headers = cache.headersByTab.get(tabName);
+
+  if (!headers) {
+    const maxCol = Math.max(sheetInfo.gridProperties?.columnCount || 26, requiredHeaders.length);
+    const hdrRes = await googleApiFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+        `${escaped}!A1:${getColumnLetter(maxCol)}1`
+      )}`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
-    if (metaRes.status === 429 || metaRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang giới hạn tần suất' };
+    if (hdrRes.status === 429 || hdrRes.status === 503) {
+      return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
     }
-    if (!metaRes.ok) {
-      return { ok: false, error: `Lỗi đọc cấu trúc Google Sheets (${metaRes.status})` };
+    if (!hdrRes.ok) {
+      return { error: { ok: false, error: `Lỗi đọc tiêu đề '${tabName}' (${hdrRes.status})` } };
     }
-    const metaJson = await metaRes.json();
-    const sheets = (metaJson.sheets || []) as Array<{
-      properties: { sheetId: number; title: string; gridProperties?: { rowCount: number; columnCount: number } };
-    }>;
+    const hdrJson = await hdrRes.json();
+    headers = ((hdrJson.values?.[0] || []) as string[]).map((v) => String(v || ''));
+    cache.headersByTab.set(tabName, headers);
+  }
 
-    let sheetInfo = sheets.find((s) => s.properties.title === tabName)?.properties;
+  if (headers.length === 0) {
+    if (!allowWriteMissing) return { headers: [] };
+    const nextHeaders = [...requiredHeaders];
+    if (!(await ensureColumnCapacity(accessToken, spreadsheetId, sheetInfo, nextHeaders.length))) {
+      return { error: { ok: false, error: `Không thể mở rộng cột cho '${tabName}'` } };
+    }
+    const putRes = await googleApiFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+        `${escaped}!A1:${getColumnLetter(nextHeaders.length)}1`
+      )}?valueInputOption=RAW`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ values: [nextHeaders] }),
+      }
+    );
+    if (putRes.status === 429 || putRes.status === 503) {
+      return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+    }
+    if (!putRes.ok) {
+      return { error: { ok: false, error: `Lỗi ghi tiêu đề '${tabName}'` } };
+    }
+    cache.headersByTab.set(tabName, nextHeaders);
+    return { headers: nextHeaders };
+  }
 
-    // Create missing tab non-destructively (never touch other tabs)
-    if (!sheetInfo) {
-      const addRes = await googleApiFetch(
+  if (allowWriteMissing) {
+    const missing = requiredHeaders.filter((reqH) => findHeaderIdx(headers!, [reqH]) === -1);
+    if (missing.length > 0) {
+      const neededCols = headers.length + missing.length;
+      if (!(await ensureColumnCapacity(accessToken, spreadsheetId, sheetInfo, neededCols))) {
+        return { error: { ok: false, error: `Không thể mở rộng cột cho '${tabName}'` } };
+      }
+      const startCol = headers.length + 1;
+      const endCol = headers.length + missing.length;
+      const putRes = await googleApiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+          `${escaped}!${getColumnLetter(startCol)}1:${getColumnLetter(endCol)}1`
+        )}?valueInputOption=RAW`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ values: [missing] }),
+        }
+      );
+      if (putRes.status === 429 || putRes.status === 503) {
+        return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+      }
+      if (!putRes.ok) {
+        return { error: { ok: false, error: `Lỗi bổ sung cột cho '${tabName}'` } };
+      }
+      headers = [...headers, ...missing];
+      cache.headersByTab.set(tabName, headers);
+    }
+  }
+
+  return { headers };
+}
+
+interface ColumnFetchSpec {
+  key: string;
+  tabName: string;
+  colIndex: number; // 0-based
+  expectedHeader: string;
+}
+
+/**
+ * Fetches ONLY specified key columns via ONE single `values:batchGet` (`majorDimension=COLUMNS`).
+ * Avoids downloading massive JSON columns or unused data columns!
+ * Returns null if a header mismatch is detected (signals caller to invalidate header cache & retry).
+ */
+async function fetchKeyColumnsBatch(
+  accessToken: string,
+  spreadsheetId: string,
+  specs: ColumnFetchSpec[]
+): Promise<{
+  columns?: Map<string, string[]>;
+  headerMismatch?: boolean;
+  error?: DeltaExecuteResult;
+}> {
+  const columns = new Map<string, string[]>();
+  const activeSpecs = specs.filter((s) => s.colIndex >= 0);
+  if (activeSpecs.length === 0) return { columns };
+
+  const query = activeSpecs
+    .map((s) => {
+      const col = getColumnLetter(s.colIndex + 1);
+      return `ranges=${encodeURIComponent(`${escapeTab(s.tabName)}!${col}:${col}`)}`;
+    })
+    .join('&');
+
+  const res = await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?majorDimension=COLUMNS&${query}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (res.status === 429 || res.status === 503) {
+    return { error: { ok: false, busy: true, error: 'Google Sheets API đang bận' } };
+  }
+  if (!res.ok) {
+    return { error: { ok: false, error: `Lỗi đọc cột khóa Google Sheets (${res.status})` } };
+  }
+
+  const json = await res.json();
+  const valueRanges = (json.valueRanges || []) as Array<{ values?: string[][] }>;
+
+  for (let i = 0; i < activeSpecs.length; i++) {
+    const spec = activeSpecs[i];
+    const colArr = ((valueRanges[i]?.values?.[0] || []) as string[]).map((v) => String(v ?? ''));
+    if (
+      colArr.length > 0 &&
+      spec.expectedHeader &&
+      norm(colArr[0]) !== norm(spec.expectedHeader)
+    ) {
+      return { headerMismatch: true };
+    }
+    columns.set(spec.key, colArr);
+  }
+
+  return { columns };
+}
+
+/**
+ * High-speed batched direct Google Sheets API v4 delta executor:
+ * - Caches spreadsheet tab metadata, headers, and Metadata row indices (TTL 5 min).
+ * - Fetches ONLY tiny key columns (skipping multi-MB JSON columns!) in ONE values:batchGet call.
+ * - Batches ALL creates, updates, deletes, OrderDetails, and PurchaseDetails in ONE flush per entity.
+ * - NEVER clears full sheets and remains 100% idempotent by clientId.
+ */
+async function executeViaSheetsApiDeltaBatch(
+  ops: SyncQueueOperation[],
+  accessToken: string,
+  spreadsheetId: string,
+  isRetryAfterCacheReset = false
+): Promise<Map<string, DeltaExecuteResult>> {
+  const results = new Map<string, DeltaExecuteResult>();
+  const failAll = (res: DeltaExecuteResult) => {
+    for (const op of ops) results.set(op.opId, res);
+    return results;
+  };
+  if (ops.length === 0) return results;
+
+  const entity = ops[0].entity;
+  const tabName = ENTITY_TAB_MAP[entity];
+  const requiredHeaders = ENTITY_HEADERS_MAP[entity];
+  const escapedTab = escapeTab(tabName);
+
+  try {
+    // 1. Coalesce duplicate ops for the same clientId within this batch (keep latest op)
+    const dedupMap = new Map<string, SyncQueueOperation>();
+    const supersededOps: SyncQueueOperation[] = [];
+    for (const op of ops) {
+      const key = op.clientId || op.recordId || op.opId;
+      const prev = dedupMap.get(key);
+      if (prev) supersededOps.push(prev);
+      dedupMap.set(key, op);
+    }
+    const effectiveOps = Array.from(dedupMap.values());
+    const hasWrites = effectiveOps.some((o) => o.action !== 'delete');
+
+    // 2. Load cached spreadsheet structure + ensure primary (and detail) tabs & headers exist
+    const cacheRes = await ensureSpreadsheetCache(accessToken, spreadsheetId);
+    if (cacheRes.error || !cacheRes.cache) {
+      return failAll(cacheRes.error || { ok: false, error: 'Không đọc được cấu trúc Google Sheets' });
+    }
+    const cache = cacheRes.cache;
+
+    const mainTabRes = await ensureTabExists(accessToken, spreadsheetId, cache, tabName, requiredHeaders.length);
+    if (mainTabRes.error || !mainTabRes.sheet) {
+      return failAll(mainTabRes.error || { ok: false, error: `Không thể truy cập sheet '${tabName}'` });
+    }
+    const mainSheet = mainTabRes.sheet;
+
+    const mainHdrRes = await ensureTabHeaders(
+      accessToken,
+      spreadsheetId,
+      cache,
+      mainSheet,
+      requiredHeaders,
+      hasWrites
+    );
+    if (mainHdrRes.error || !mainHdrRes.headers) {
+      return failAll(mainHdrRes.error || { ok: false, error: `Không đọc được tiêu đề '${tabName}'` });
+    }
+    const headers = mainHdrRes.headers;
+
+    // Prepare detail tab metadata & headers in parallel when entity is order or purchase
+    let detailSheet: SheetPropertiesInfo | undefined;
+    let detailHeaders: string[] = [];
+    let detailRequiredHeaders: string[] = [];
+    const orderDetailMatrices = new Map<string, (string | number)[][]>();
+    const purchaseDetailMatrices = new Map<string, (string | number)[][]>();
+
+    if (entity === 'order') {
+      const allVatHeaders = new Set<string>(ORDER_DETAILS_BASE_HEADERS);
+      for (const op of effectiveOps) {
+        if (op.action !== 'delete' && op.payload && Array.isArray(op.payload.items) && op.payload.items.length > 0) {
+          const mat = buildOrderDetailsMatrix([op.payload]);
+          orderDetailMatrices.set(op.opId, mat);
+          (mat[0] as string[]).forEach((h) => allVatHeaders.add(h));
+        }
+      }
+      detailRequiredHeaders = [...Array.from(allVatHeaders)];
+      for (const mh of ORDER_DETAILS_META_HEADERS) {
+        if (findHeaderIdx(detailRequiredHeaders, [mh]) === -1) detailRequiredHeaders.push(mh);
+      }
+      const needDetailTab = orderDetailMatrices.size > 0;
+      const existingDetailTab = cache.sheets.find((s) => s.title === ORDER_DETAILS_TAB);
+      if (existingDetailTab || needDetailTab) {
+        const dtRes = await ensureTabExists(
+          accessToken,
+          spreadsheetId,
+          cache,
+          ORDER_DETAILS_TAB,
+          Math.max(32, detailRequiredHeaders.length)
+        );
+        if (dtRes.error) return failAll(dtRes.error);
+        detailSheet = dtRes.sheet;
+        if (detailSheet) {
+          const dhRes = await ensureTabHeaders(
+            accessToken,
+            spreadsheetId,
+            cache,
+            detailSheet,
+            detailRequiredHeaders,
+            needDetailTab
+          );
+          if (dhRes.error) return failAll(dhRes.error);
+          detailHeaders = dhRes.headers || [];
+        }
+      }
+    } else if (entity === 'purchase') {
+      for (const op of effectiveOps) {
+        if (op.action !== 'delete' && op.payload) {
+          purchaseDetailMatrices.set(op.opId, buildPurchaseDetailsMatrix([op.payload]));
+        }
+      }
+      detailRequiredHeaders = [...PURCHASE_DETAILS_BASE_HEADERS, ...PURCHASE_DETAILS_META_HEADERS];
+      const needDetailTab = purchaseDetailMatrices.size > 0;
+      const existingDetailTab = cache.sheets.find((s) => s.title === PURCHASE_DETAILS_TAB);
+      if (existingDetailTab || needDetailTab) {
+        const dtRes = await ensureTabExists(
+          accessToken,
+          spreadsheetId,
+          cache,
+          PURCHASE_DETAILS_TAB,
+          Math.max(26, detailRequiredHeaders.length)
+        );
+        if (dtRes.error) return failAll(dtRes.error);
+        detailSheet = dtRes.sheet;
+        if (detailSheet) {
+          const dhRes = await ensureTabHeaders(
+            accessToken,
+            spreadsheetId,
+            cache,
+            detailSheet,
+            detailRequiredHeaders,
+            needDetailTab
+          );
+          if (dhRes.error) return failAll(dhRes.error);
+          detailHeaders = dhRes.headers || [];
+        }
+      }
+    }
+
+    // 3. ONE SINGLE values:batchGet for ONLY key columns of primary tab + detail tab!
+    const idxClientId = findHeaderIdx(headers, ['clientid']);
+    const idxRecordId = findHeaderIdx(headers, ['recordid']);
+    const idxRootCode = findHeaderIdx(headers, ['mã gốc quy chiếu', 'rootcode']);
+    const idxLegacyCode = findHeaderIdx(headers, LEGACY_KEY_HEADERS[entity]);
+    const idxUpdatedAt = findHeaderIdx(headers, ['updatedat']);
+
+    const specs: ColumnFetchSpec[] = [
+      { key: 'm:cid', tabName, colIndex: idxClientId, expectedHeader: headers[idxClientId] || '' },
+      { key: 'm:rid', tabName, colIndex: idxRecordId, expectedHeader: headers[idxRecordId] || '' },
+      { key: 'm:root', tabName, colIndex: idxRootCode, expectedHeader: headers[idxRootCode] || '' },
+      { key: 'm:code', tabName, colIndex: idxLegacyCode, expectedHeader: headers[idxLegacyCode] || '' },
+      { key: 'm:upd', tabName, colIndex: idxUpdatedAt, expectedHeader: headers[idxUpdatedAt] || '' },
+    ];
+
+    let dIdxStt = -1;
+    let dIdxCode = -1;
+    let dIdxProdCode = -1;
+    let dIdxProdName = -1;
+    let dIdxRoot = -1;
+    let dIdxCid = -1;
+    let dIdxRid = -1;
+    const detailTabName = entity === 'order' ? ORDER_DETAILS_TAB : PURCHASE_DETAILS_TAB;
+
+    if (detailSheet && detailHeaders.length > 0) {
+      dIdxStt = findHeaderIdx(detailHeaders, ['stt']);
+      dIdxCode =
+        entity === 'order'
+          ? findHeaderIdx(detailHeaders, ['mã đơn', 'mã đơn hàng', 'ordercode'])
+          : findHeaderIdx(detailHeaders, ['mã phiếu (bill no)', 'mã phiếu', 'bill no', 'billno']);
+      dIdxProdCode = findHeaderIdx(detailHeaders, ['mã hh', 'mã hàng hóa']);
+      dIdxProdName =
+        entity === 'order'
+          ? findHeaderIdx(detailHeaders, ['tên hh', 'tên hàng hóa'])
+          : findHeaderIdx(detailHeaders, ['tên hàng hóa', 'tên hh']);
+      dIdxRoot = entity === 'order' ? findHeaderIdx(detailHeaders, ['mã gốc quy chiếu', 'rootcode']) : -1;
+      dIdxCid = findHeaderIdx(detailHeaders, ['clientid']);
+      dIdxRid = findHeaderIdx(detailHeaders, ['recordid']);
+
+      specs.push(
+        { key: 'd:stt', tabName: detailTabName, colIndex: dIdxStt, expectedHeader: detailHeaders[dIdxStt] || '' },
+        { key: 'd:code', tabName: detailTabName, colIndex: dIdxCode, expectedHeader: detailHeaders[dIdxCode] || '' },
+        { key: 'd:pcode', tabName: detailTabName, colIndex: dIdxProdCode, expectedHeader: detailHeaders[dIdxProdCode] || '' },
+        { key: 'd:pname', tabName: detailTabName, colIndex: dIdxProdName, expectedHeader: detailHeaders[dIdxProdName] || '' },
+        { key: 'd:root', tabName: detailTabName, colIndex: dIdxRoot, expectedHeader: detailHeaders[dIdxRoot] || '' },
+        { key: 'd:cid', tabName: detailTabName, colIndex: dIdxCid, expectedHeader: detailHeaders[dIdxCid] || '' },
+        { key: 'd:rid', tabName: detailTabName, colIndex: dIdxRid, expectedHeader: detailHeaders[dIdxRid] || '' }
+      );
+    }
+
+    const colFetch = await fetchKeyColumnsBatch(accessToken, spreadsheetId, specs);
+    if (colFetch.headerMismatch) {
+      invalidateDeltaCache(spreadsheetId);
+      if (!isRetryAfterCacheReset) {
+        return executeViaSheetsApiDeltaBatch(ops, accessToken, spreadsheetId, true);
+      }
+      return failAll({ ok: false, error: `Cấu trúc cột sheet '${tabName}' thay đổi đột ngột` });
+    }
+    if (colFetch.error || !colFetch.columns) {
+      return failAll(colFetch.error || { ok: false, error: `Lỗi đọc dữ liệu '${tabName}'` });
+    }
+
+    const cols = colFetch.columns;
+    const mCidCol = cols.get('m:cid') || [];
+    const mRidCol = cols.get('m:rid') || [];
+    const mRootCol = cols.get('m:root') || [];
+    const mCodeCol = cols.get('m:code') || [];
+    const mUpdCol = cols.get('m:upd') || [];
+    const mainRowCount = Math.max(mCidCol.length, mRidCol.length, mRootCol.length, mCodeCol.length, 1);
+
+    // Build fast O(1) lookup maps for primary tab matching
+    const cidToRow = new Map<string, number>();
+    const ridToRow = new Map<string, number>();
+    const rootToRow = new Map<string, number>();
+    const legacyCodeToRow = new Map<string, number>();
+
+    for (let i = 1; i < mainRowCount; i++) {
+      const sheetRow = i + 1;
+      const cid = (mCidCol[i] || '').trim();
+      const rid = (mRidCol[i] || '').trim();
+      const root = (mRootCol[i] || '').trim().toUpperCase();
+      const code = (mCodeCol[i] || '').trim().toLowerCase();
+      if (cid && !cidToRow.has(cid)) cidToRow.set(cid, sheetRow);
+      if (rid && !ridToRow.has(rid)) ridToRow.set(rid, sheetRow);
+      if (root && !rootToRow.has(root)) rootToRow.set(root, sheetRow);
+      if (!cid && code && !legacyCodeToRow.has(code)) legacyCodeToRow.set(code, sheetRow);
+    }
+
+    // 4. Plan primary tab updates, appends, deletes, tombstones, and active detail ops
+    const serverNow = new Date().toISOString();
+    const updateData: Array<{ range: string; values: string[][] }> = [];
+    const appendValues: string[][] = [];
+    const deleteRowNumbers: number[] = [];
+    const detailActiveOps: SyncQueueOperation[] = [];
+    const orderTombstones: Array<{
+      id: string;
+      rootCode?: string;
+      orderCode?: string;
+      deletedAt: string;
+      deletedByName?: string;
+    }> = [];
+    const opServerTimes = new Map<string, string>();
+
+    for (const op of effectiveOps) {
+      const targetCid = String(op.clientId || '').trim();
+      const targetRid = String(op.recordId || '').trim();
+      const targetRoot = String(op.payload?.rootCode || '').trim().toUpperCase();
+      const targetCode = getLegacyCode(entity, op.payload).toLowerCase();
+
+      const matchRowIdx =
+        (targetCid ? cidToRow.get(targetCid) : undefined) ??
+        (targetRid ? ridToRow.get(targetRid) : undefined) ??
+        (targetRoot ? rootToRow.get(targetRoot) : undefined) ??
+        (targetCode ? legacyCodeToRow.get(targetCode) : undefined) ??
+        -1;
+
+      if (op.action === 'delete') {
+        if (matchRowIdx >= 2) {
+          deleteRowNumbers.push(matchRowIdx);
+        }
+        if (entity === 'order') {
+          detailActiveOps.push(op);
+          orderTombstones.push({
+            id: op.recordId || op.clientId,
+            rootCode: op.payload?.rootCode,
+            orderCode: op.payload?.orderCode,
+            deletedAt: op.updatedAt || serverNow,
+            deletedByName: op.createdBy,
+          });
+        } else if (entity === 'purchase') {
+          detailActiveOps.push(op);
+        }
+        opServerTimes.set(op.opId, serverNow);
+        continue;
+      }
+
+      // create or update
+      if (matchRowIdx >= 2) {
+        const existingUpd = (mUpdCol[matchRowIdx - 1] || '').trim();
+        if (existingUpd) {
+          const existingMs = new Date(existingUpd).getTime();
+          const incomingMs = new Date(op.updatedAt).getTime();
+          if (!isNaN(existingMs) && !isNaN(incomingMs) && existingMs > incomingMs) {
+            opServerTimes.set(op.opId, existingUpd);
+            continue;
+          }
+        }
+        const rowValues = buildRowForHeaders(entity, headers, op);
+        updateData.push({
+          range: `${escapedTab}!A${matchRowIdx}:${getColumnLetter(rowValues.length)}${matchRowIdx}`,
+          values: [rowValues],
+        });
+      } else {
+        const rowValues = buildRowForHeaders(entity, headers, op);
+        appendValues.push(rowValues);
+      }
+      if (entity === 'order' || entity === 'purchase') {
+        detailActiveOps.push(op);
+      }
+      opServerTimes.set(op.opId, serverNow);
+    }
+
+    // 5. Execute primary tab writes (updates & appends BEFORE deletes to preserve row indices!)
+    const mainWriteTasks: Promise<Response>[] = [];
+    if (updateData.length > 0) {
+      mainWriteTasks.push(
+        googleApiFetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              valueInputOption: 'RAW',
+              data: updateData,
+            }),
+          }
+        )
+      );
+    }
+    if (appendValues.length > 0) {
+      const appendRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
+      mainWriteTasks.push(
+        googleApiFetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+            appendRange
+          )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ values: appendValues }),
+          }
+        )
+      );
+    }
+
+    // Prepare detail tab batch task in parallel with primary tab writes!
+    const detailPromise =
+      (entity === 'order' || entity === 'purchase') &&
+      detailSheet &&
+      detailHeaders.length > 0 &&
+      detailActiveOps.length > 0
+        ? applyDetailsBatchWrites({
+            accessToken,
+            spreadsheetId,
+            entity,
+            detailSheet,
+            detailHeaders,
+            activeOps: detailActiveOps,
+            orderDetailMatrices,
+            purchaseDetailMatrices,
+            cols,
+          })
+        : Promise.resolve<DeltaExecuteResult>({ ok: true });
+
+    // Update Metadata lastSyncedAt (cached row -> 1 single PUT!) in parallel
+    const metaTask = touchMetadataTimestampCached(accessToken, spreadsheetId, cache, serverNow);
+    const tombstoneTask =
+      orderTombstones.length > 0
+        ? appendOrderTombstonesCached(accessToken, spreadsheetId, cache, orderTombstones)
+        : Promise.resolve();
+
+    const [mainResponses, detailRes] = await Promise.all([
+      Promise.all(mainWriteTasks),
+      detailPromise,
+      metaTask,
+      tombstoneTask,
+    ]);
+
+    for (const res of mainResponses) {
+      if (res.status === 429 || res.status === 503) {
+        return failAll({ ok: false, busy: true, error: 'Google Sheets API đang bận' });
+      }
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 404) invalidateDeltaCache(spreadsheetId);
+        return failAll({ ok: false, error: `Lỗi ghi dữ liệu lên '${tabName}' (${res.status})` });
+      }
+    }
+
+    if (!detailRes.ok) {
+      return failAll(detailRes);
+    }
+
+    // Run primary tab deletes AFTER updates/appends so row indices remain exact
+    if (deleteRowNumbers.length > 0) {
+      const ranges = buildDescendingRowRanges(deleteRowNumbers);
+      const delRes = await googleApiFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
         {
           method: 'POST',
@@ -422,557 +1163,142 @@ async function executeViaSheetsApiDelta(
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            requests: [
-              {
-                addSheet: {
-                  properties: {
-                    title: tabName,
-                    gridProperties: { rowCount: 1000, columnCount: Math.max(26, requiredHeaders.length) },
-                  },
+            requests: ranges.map((range) => ({
+              deleteDimension: {
+                range: {
+                  sheetId: mainSheet.sheetId,
+                  dimension: 'ROWS',
+                  startIndex: range.startIndex,
+                  endIndex: range.endIndex,
                 },
               },
-            ],
+            })),
           }),
         }
       );
-      if (!addRes.ok) {
-        return { ok: false, error: `Không thể tạo sheet '${tabName}'` };
+      if (delRes.status === 429 || delRes.status === 503) {
+        return failAll({ ok: false, busy: true, error: 'Google Sheets API đang bận' });
       }
-      const addJson = await addRes.json();
-      sheetInfo = addJson.replies?.[0]?.addSheet?.properties;
-    }
-
-    // 2. Read existing tab rows to find header & matching row by clientId (or fallback keys)
-    const maxCol = Math.max(sheetInfo?.gridProperties?.columnCount || 26, requiredHeaders.length);
-    const readRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-        `${escapedTab}!A1:${getColumnLetter(maxCol)}`
-      )}`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    if (readRes.status === 429 || readRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-    }
-    const readJson = readRes.ok ? await readRes.json() : { values: [] };
-    const existingRows = (readJson.values || []) as string[][];
-
-    // 3. Ensure header row exists & non-destructively append missing delta columns
-    let headers: string[];
-    if (existingRows.length === 0 || existingRows[0].length === 0) {
-      headers = [...requiredHeaders];
-      const hdrRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
-      await googleApiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-          hdrRange
-        )}?valueInputOption=RAW`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ values: [headers] }),
-        }
-      );
-    } else {
-      headers = existingRows[0].map((v) => String(v || ''));
-      const missingHeaders = requiredHeaders.filter((reqH) => findHeaderIdx(headers, [reqH]) === -1);
-      if (missingHeaders.length > 0) {
-        const startColIdx = headers.length + 1;
-        const endColIdx = headers.length + missingHeaders.length;
-        const appendHdrRange = `${escapedTab}!${getColumnLetter(startColIdx)}1:${getColumnLetter(endColIdx)}1`;
-        await googleApiFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-            appendHdrRange
-          )}?valueInputOption=RAW`,
-          {
-            method: 'PUT',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ values: [missingHeaders] }),
-          }
-        );
-        headers = [...headers, ...missingHeaders];
+      if (!delRes.ok) {
+        return failAll({ ok: false, error: `Lỗi xóa dòng trên '${tabName}'` });
       }
     }
 
-    // 4. Find existing row index (1-based sheet row number) for idempotent upsert
-    const idxClientId = findHeaderIdx(headers, ['clientid']);
-    const idxRecordId = findHeaderIdx(headers, ['recordid']);
-    const idxRootCode = findHeaderIdx(headers, ['mã gốc quy chiếu', 'rootcode']);
-    const idxLegacyCode = findHeaderIdx(headers, LEGACY_KEY_HEADERS[op.entity]);
-    const idxUpdatedAt = findHeaderIdx(headers, ['updatedat']);
-
-    const targetClientId = String(op.clientId || '').trim();
-    const targetRecordId = String(op.recordId || '').trim();
-    const targetRootCode = String(op.payload?.rootCode || '').trim().toUpperCase();
-    const targetLegacyCode = getLegacyCode(op.entity, op.payload).toLowerCase();
-
-    let matchRowIdx = -1; // 1-based sheet row (>= 2)
-    let matchedRow: string[] | null = null;
-
-    for (let i = 1; i < existingRows.length; i++) {
-      const row = existingRows[i] || [];
-      const rowCid = idxClientId !== -1 ? String(row[idxClientId] || '').trim() : '';
-      if (targetClientId && rowCid && rowCid === targetClientId) {
-        matchRowIdx = i + 1;
-        matchedRow = row;
-        break;
-      }
+    // Mark all effective and superseded ops succeeded
+    for (const op of effectiveOps) {
+      results.set(op.opId, { ok: true, serverUpdatedAt: opServerTimes.get(op.opId) || serverNow });
     }
-    if (matchRowIdx === -1 && targetRecordId && idxRecordId !== -1) {
-      for (let i = 1; i < existingRows.length; i++) {
-        const row = existingRows[i] || [];
-        if (String(row[idxRecordId] || '').trim() === targetRecordId) {
-          matchRowIdx = i + 1;
-          matchedRow = row;
-          break;
-        }
-      }
+    for (const dup of supersededOps) {
+      results.set(dup.opId, { ok: true, serverUpdatedAt: serverNow });
     }
-    if (matchRowIdx === -1 && targetRootCode && idxRootCode !== -1) {
-      for (let i = 1; i < existingRows.length; i++) {
-        const row = existingRows[i] || [];
-        if (String(row[idxRootCode] || '').trim().toUpperCase() === targetRootCode) {
-          matchRowIdx = i + 1;
-          matchedRow = row;
-          break;
-        }
-      }
-    }
-    if (matchRowIdx === -1 && targetLegacyCode && idxLegacyCode !== -1) {
-      for (let i = 1; i < existingRows.length; i++) {
-        const row = existingRows[i] || [];
-        const rowCid = idxClientId !== -1 ? String(row[idxClientId] || '').trim() : '';
-        if (!rowCid && String(row[idxLegacyCode] || '').trim().toLowerCase() === targetLegacyCode) {
-          matchRowIdx = i + 1;
-          matchedRow = row;
-          break;
-        }
-      }
-    }
-
-    const serverNow = new Date().toISOString();
-
-    // 5. Execute single-row DELETE
-    if (op.action === 'delete') {
-      if (matchRowIdx >= 2 && sheetInfo?.sheetId !== undefined) {
-        const delRes = await googleApiFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              requests: [
-                {
-                  deleteDimension: {
-                    range: {
-                      sheetId: sheetInfo.sheetId,
-                      dimension: 'ROWS',
-                      startIndex: matchRowIdx - 1,
-                      endIndex: matchRowIdx,
-                    },
-                  },
-                },
-              ],
-            }),
-          }
-        );
-        if (!delRes.ok) {
-          return { ok: false, error: `Không thể xóa dòng ${matchRowIdx} trên '${tabName}'` };
-        }
-      }
-      if (op.entity === 'order') {
-        const detailRes = await syncOrderDetailsDeltaOnSheet(accessToken, spreadsheetId, op, sheets);
-        if (!detailRes.ok) {
-          return detailRes;
-        }
-        await appendOrderTombstoneOnSheet(accessToken, spreadsheetId, {
-          id: op.recordId || op.clientId,
-          rootCode: op.payload?.rootCode,
-          orderCode: op.payload?.orderCode,
-          deletedAt: op.updatedAt || serverNow,
-          deletedByName: op.createdBy,
-        });
-      }
-      if (op.entity === 'purchase') {
-        const pdRes = await syncPurchaseDetailsDeltaOnSheet(accessToken, spreadsheetId, op, sheets);
-        if (!pdRes.ok) {
-          return pdRes;
-        }
-      }
-      await touchMetadataTimestamp(accessToken, spreadsheetId, serverNow);
-      return { ok: true, serverUpdatedAt: serverNow };
-    }
-
-    // 6. Execute single-row UPDATE or APPEND (idempotent upsert!)
-    const rowValues = buildRowForHeaders(op.entity, headers, op);
-
-    if (matchRowIdx >= 2) {
-      // LWW protection: do not overwrite if server already has strictly newer timestamp
-      if (idxUpdatedAt !== -1 && matchedRow && matchedRow[idxUpdatedAt]) {
-        const existingMs = new Date(String(matchedRow[idxUpdatedAt])).getTime();
-        const incomingMs = new Date(op.updatedAt).getTime();
-        if (!isNaN(existingMs) && !isNaN(incomingMs) && existingMs > incomingMs) {
-          return { ok: true, serverUpdatedAt: String(matchedRow[idxUpdatedAt]) };
-        }
-      }
-
-      const updateRange = `${escapedTab}!A${matchRowIdx}:${getColumnLetter(rowValues.length)}${matchRowIdx}`;
-      const putRes = await googleApiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-          updateRange
-        )}?valueInputOption=RAW`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ values: [rowValues] }),
-        }
-      );
-      if (putRes.status === 429 || putRes.status === 503) {
-        return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-      }
-      if (!putRes.ok) {
-        return { ok: false, error: `Lỗi cập nhật dòng ${matchRowIdx} trên '${tabName}'` };
-      }
-    } else {
-      const appendRange = `${escapedTab}!A1:${getColumnLetter(rowValues.length)}1`;
-      const appRes = await googleApiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-          appendRange
-        )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ values: [rowValues] }),
-        }
-      );
-      if (appRes.status === 429 || appRes.status === 503) {
-        return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-      }
-      if (!appRes.ok) {
-        return { ok: false, error: `Lỗi thêm dòng mới vào '${tabName}'` };
-      }
-    }
-
-    if (op.entity === 'order') {
-      const detailRes = await syncOrderDetailsDeltaOnSheet(accessToken, spreadsheetId, op, sheets);
-      if (!detailRes.ok) {
-        return detailRes;
-      }
-    }
-    if (op.entity === 'purchase') {
-      const pdRes = await syncPurchaseDetailsDeltaOnSheet(accessToken, spreadsheetId, op, sheets);
-      if (!pdRes.ok) {
-        return pdRes;
-      }
-    }
-
-    await touchMetadataTimestamp(accessToken, spreadsheetId, serverNow);
-    return { ok: true, serverUpdatedAt: serverNow };
+    return results;
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'Lỗi khi ghi delta lên Google Sheets' };
+    invalidateDeltaCache(spreadsheetId);
+    return failAll({ ok: false, error: err?.message || 'Lỗi khi ghi delta lên Google Sheets' });
   }
 }
 
-const ORDER_DETAILS_TAB = 'OrderDetails';
-const ORDER_DETAILS_BASE_HEADERS = [
-  'STT',
-  'Mã đơn',
-  'Ngày tháng',
-  'Mã khách hàng',
-  'Tên khách hàng',
-  'MST',
-  'CCCD',
-  'Địa chỉ',
-  'Mã HH',
-  'Tên HH',
-  'ĐVT_Bán',
-  'Số lượng',
-  'Đơn giá bán trước thuế',
-  'Thành tiền từng mặt hàng',
-  'Chiết khấu giảm giá từng mặt hàng',
-  'Thuế suất GTGT từng mặt hàng (%)',
-  'Thuế GTGT từng mặt hàng',
-  'Tổng TT từng mặt hàng',
-  'Tổng thành tiền đơn hàng',
-  'Chiết khấu giảm giá tổng đơn hàng',
-  'Tổng thuế GTGT',
-  'Tổng tiền thanh toán',
-  'Đơn giá bán sau thuế',
-  'Phương thức thanh toán',
-];
-const ORDER_DETAILS_META_HEADERS = ['Mã gốc quy chiếu', 'clientId', 'recordId', 'updatedAt'];
+async function applyDetailsBatchWrites(params: {
+  accessToken: string;
+  spreadsheetId: string;
+  entity: 'order' | 'purchase';
+  detailSheet: SheetPropertiesInfo;
+  detailHeaders: string[];
+  activeOps: SyncQueueOperation[];
+  orderDetailMatrices: Map<string, (string | number)[][]>;
+  purchaseDetailMatrices: Map<string, (string | number)[][]>;
+  cols: Map<string, string[]>;
+}): Promise<DeltaExecuteResult> {
+  const {
+    accessToken,
+    spreadsheetId,
+    entity,
+    detailSheet,
+    detailHeaders,
+    activeOps,
+    orderDetailMatrices,
+    purchaseDetailMatrices,
+    cols,
+  } = params;
 
-/**
- * Converts a sorted list of 1-based row numbers into descending contiguous { startIndex, endIndex }
- * ranges (0-based, end-exclusive) for Google Sheets deleteDimension batchUpdate.
- */
-function buildDescendingRowRanges(rowNumbers: number[]): Array<{ startIndex: number; endIndex: number }> {
-  const uniqueSortedDesc = Array.from(new Set(rowNumbers.filter((r) => r >= 2))).sort((a, b) => b - a);
-  if (uniqueSortedDesc.length === 0) return [];
-  const ranges: Array<{ startIndex: number; endIndex: number }> = [];
-  let rangeEnd = uniqueSortedDesc[0]; // 1-based inclusive
-  let rangeStart = uniqueSortedDesc[0]; // 1-based inclusive
-  for (let i = 1; i < uniqueSortedDesc.length; i++) {
-    const r = uniqueSortedDesc[i];
-    if (r === rangeStart - 1) {
-      rangeStart = r;
-    } else {
-      ranges.push({ startIndex: rangeStart - 1, endIndex: rangeEnd });
-      rangeStart = r;
-      rangeEnd = r;
-    }
-  }
-  ranges.push({ startIndex: rangeStart - 1, endIndex: rangeEnd });
-  return ranges;
-}
-
-/**
- * Delta-syncs a single order's line items in the OrderDetails tab:
- * - Never clears the whole tab (preserves all other orders' rows).
- * - Matches old rows by clientId -> recordId -> Mã gốc quy chiếu -> legacy Mã đơn (grouping blank continuation rows).
- * - Deletes only matched rows in descending order, then appends the updated line items (RAW to preserve numbers).
- */
-async function syncOrderDetailsDeltaOnSheet(
-  accessToken: string,
-  spreadsheetId: string,
-  op: SyncQueueOperation,
-  sheets: Array<{
-    properties: { sheetId: number; title: string; gridProperties?: { rowCount: number; columnCount: number } };
-  }>
-): Promise<DeltaExecuteResult> {
-  const escapedTab = `'${ORDER_DETAILS_TAB}'`;
-  const rec = op.payload || null;
-  const hasItems = op.action !== 'delete' && rec && Array.isArray(rec.items) && rec.items.length > 0;
-  const detailMatrix = hasItems ? buildOrderDetailsMatrix([rec]) : [];
-  const detailHeaders = detailMatrix.length > 0 ? (detailMatrix[0] as string[]) : ORDER_DETAILS_BASE_HEADERS;
-  const requiredHeaders = [...detailHeaders];
-  for (const mh of ORDER_DETAILS_META_HEADERS) {
-    if (findHeaderIdx(requiredHeaders, [mh]) === -1) {
-      requiredHeaders.push(mh);
-    }
-  }
-
-  let sheetInfo = sheets.find((s) => s.properties.title === ORDER_DETAILS_TAB)?.properties;
-
-  // Create OrderDetails tab if missing (never touch other tabs)
-  if (!sheetInfo) {
-    if (!hasItems) {
-      return { ok: true };
-    }
-    const initCols = Math.max(32, requiredHeaders.length);
-    const addRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: [
-            {
-              addSheet: {
-                properties: {
-                  title: ORDER_DETAILS_TAB,
-                  gridProperties: { rowCount: 1000, columnCount: initCols },
-                },
-              },
-            },
-          ],
-        }),
-      }
-    );
-    if (addRes.status === 429 || addRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-    }
-    if (!addRes.ok) {
-      return { ok: false, error: `Không thể tạo sheet '${ORDER_DETAILS_TAB}'` };
-    }
-    const addJson = await addRes.json();
-    sheetInfo = addJson.replies?.[0]?.addSheet?.properties;
-    if (sheetInfo) {
-      sheets.push({ properties: sheetInfo });
-    }
-  }
-
-  let currentColCount = sheetInfo?.gridProperties?.columnCount || 26;
-  const readMaxCol = Math.max(currentColCount, requiredHeaders.length);
-
-  // Read existing OrderDetails rows
-  const readRes = await googleApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-      `${escapedTab}!A1:${getColumnLetter(readMaxCol)}`
-    )}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
+  const escapedTab = escapeTab(detailSheet.title);
+  const dSttCol = cols.get('d:stt') || [];
+  const dCodeCol = cols.get('d:code') || [];
+  const dPcodeCol = cols.get('d:pcode') || [];
+  const dPnameCol = cols.get('d:pname') || [];
+  const dRootCol = cols.get('d:root') || [];
+  const dCidCol = cols.get('d:cid') || [];
+  const dRidCol = cols.get('d:rid') || [];
+  const rowCount = Math.max(
+    dSttCol.length,
+    dCodeCol.length,
+    dPcodeCol.length,
+    dPnameCol.length,
+    dRootCol.length,
+    dCidCol.length,
+    dRidCol.length,
+    1
   );
-  if (readRes.status === 429 || readRes.status === 503) {
-    return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-  }
-  if (!readRes.ok) {
-    return { ok: false, error: `Lỗi đọc sheet '${ORDER_DETAILS_TAB}' (${readRes.status})` };
-  }
-  const readJson = await readRes.json();
-  const existingRows = (readJson.values || []) as string[][];
 
-  // Ensure headers exist and expand grid columns non-destructively when needed
-  let headers: string[];
-  const ensureColumnCapacity = async (neededCols: number): Promise<boolean> => {
-    if (sheetInfo?.sheetId === undefined || neededCols <= currentColCount) return true;
-    const expandRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: [
-            {
-              appendDimension: {
-                sheetId: sheetInfo.sheetId,
-                dimension: 'COLUMNS',
-                length: neededCols - currentColCount,
-              },
-            },
-          ],
-        }),
-      }
-    );
-    if (!expandRes.ok) return false;
-    currentColCount = neededCols;
-    if (sheetInfo.gridProperties) {
-      sheetInfo.gridProperties.columnCount = neededCols;
-    }
-    return true;
-  };
+  const targetCids = new Set<string>();
+  const targetRids = new Set<string>();
+  const targetRoots = new Set<string>();
+  const targetCodes = new Set<string>();
+  const opFirstStt = new Map<string, number>();
 
-  if (existingRows.length === 0 || existingRows[0].length === 0) {
-    if (!hasItems) return { ok: true };
-    headers = [...requiredHeaders];
-    if (!(await ensureColumnCapacity(headers.length))) {
-      return { ok: false, error: `Không thể mở rộng cột cho '${ORDER_DETAILS_TAB}'` };
-    }
-    const hdrRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
-    const hdrRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-        hdrRange
-      )}?valueInputOption=RAW`,
-      {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ values: [headers] }),
-      }
-    );
-    if (!hdrRes.ok) {
-      return { ok: false, error: `Lỗi ghi tiêu đề cho '${ORDER_DETAILS_TAB}'` };
-    }
-  } else {
-    headers = existingRows[0].map((v) => String(v || ''));
-    const missingHeaders = requiredHeaders.filter((reqH) => findHeaderIdx(headers, [reqH]) === -1);
-    if (missingHeaders.length > 0 && hasItems) {
-      const neededCols = headers.length + missingHeaders.length;
-      if (!(await ensureColumnCapacity(neededCols))) {
-        return { ok: false, error: `Không thể mở rộng cột cho '${ORDER_DETAILS_TAB}'` };
-      }
-      const startColIdx = headers.length + 1;
-      const endColIdx = headers.length + missingHeaders.length;
-      const appendHdrRange = `${escapedTab}!${getColumnLetter(startColIdx)}1:${getColumnLetter(endColIdx)}1`;
-      const hdrRes = await googleApiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-          appendHdrRange
-        )}?valueInputOption=RAW`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ values: [missingHeaders] }),
-        }
-      );
-      if (!hdrRes.ok) {
-        return { ok: false, error: `Lỗi bổ sung cột cho '${ORDER_DETAILS_TAB}'` };
-      }
-      headers = [...headers, ...missingHeaders];
-    }
+  for (const op of activeOps) {
+    const cid = String(op.clientId || '').trim();
+    const rid = String(op.recordId || '').trim();
+    const root = entity === 'order' ? String(op.payload?.rootCode || '').trim().toUpperCase() : '';
+    const code = getLegacyCode(entity, op.payload).toLowerCase();
+    if (cid) targetCids.add(cid);
+    if (rid) targetRids.add(rid);
+    if (root) targetRoots.add(root);
+    if (code) targetCodes.add(code);
   }
 
-  // Locate ALL existing rows belonging to this order
-  const idxStt = findHeaderIdx(headers, ['stt']);
-  const idxOrderCode = findHeaderIdx(headers, ['mã đơn', 'mã đơn hàng', 'ordercode']);
-  const idxProductCode = findHeaderIdx(headers, ['mã hh', 'mã hàng hóa']);
-  const idxProductName = findHeaderIdx(headers, ['tên hh', 'tên hàng hóa']);
-  const idxRootCode = findHeaderIdx(headers, ['mã gốc quy chiếu', 'rootcode']);
-  const idxClientId = findHeaderIdx(headers, ['clientid']);
-  const idxRecordId = findHeaderIdx(headers, ['recordid']);
-
-  const targetClientId = String(op.clientId || '').trim();
-  const targetRecordId = String(op.recordId || '').trim();
-  const targetRootCode = String(rec?.rootCode || '').trim().toUpperCase();
-  const targetOrderCode = String(rec?.orderCode || '').trim().toLowerCase();
-
+  // Single O(N) pass over detail key columns to collect ALL matched rows for ALL ops in batch!
   const matchedRowNumbers = new Set<number>();
-  let firstMatchedStt: number | null = null;
   let maxStt = 0;
 
-  for (let i = 1; i < existingRows.length; i++) {
-    const row = existingRows[i] || [];
-    const rowCid = idxClientId !== -1 ? String(row[idxClientId] || '').trim() : '';
-    const rowRid = idxRecordId !== -1 ? String(row[idxRecordId] || '').trim() : '';
-    const rowRoot = idxRootCode !== -1 ? String(row[idxRootCode] || '').trim().toUpperCase() : '';
-    const rowOrderCode = idxOrderCode !== -1 ? String(row[idxOrderCode] || '').trim().toLowerCase() : '';
+  for (let i = 1; i < rowCount; i++) {
+    const rowCid = (dCidCol[i] || '').trim();
+    const rowRid = (dRidCol[i] || '').trim();
+    const rowRoot = (dRootCol[i] || '').trim().toUpperCase();
+    const rowCode = (dCodeCol[i] || '').trim().toLowerCase();
+    const parsedStt = Number(dSttCol[i] || 0);
 
-    const isDirectMatch =
-      (targetClientId && rowCid && rowCid === targetClientId) ||
-      (targetRecordId && rowRid && rowRid === targetRecordId) ||
-      (targetRootCode && rowRoot && rowRoot === targetRootCode);
+    const directHit =
+      (rowCid && targetCids.has(rowCid)) ||
+      (rowRid && targetRids.has(rowRid)) ||
+      (rowRoot && targetRoots.has(rowRoot));
 
-    if (isDirectMatch) {
+    if (directHit) {
       matchedRowNumbers.add(i + 1);
-      if (firstMatchedStt === null && idxStt !== -1) {
-        const parsedStt = Number(row[idxStt]);
-        if (!isNaN(parsedStt) && parsedStt > 0) firstMatchedStt = parsedStt;
+      if (!isNaN(parsedStt) && parsedStt > 0) {
+        const key = rowCid || rowRid || rowRoot;
+        if (!opFirstStt.has(key)) opFirstStt.set(key, parsedStt);
       }
       continue;
     }
 
-    // Legacy match (for rows created before tracking columns existed)
-    const hasNoIdentity = !rowCid && !rowRid && !rowRoot;
-    if (hasNoIdentity && targetOrderCode && rowOrderCode && rowOrderCode === targetOrderCode) {
+    const noIdentity = !rowCid && !rowRid && !rowRoot;
+    if (noIdentity && rowCode && targetCodes.has(rowCode)) {
       matchedRowNumbers.add(i + 1);
-      if (firstMatchedStt === null && idxStt !== -1) {
-        const parsedStt = Number(row[idxStt]);
-        if (!isNaN(parsedStt) && parsedStt > 0) firstMatchedStt = parsedStt;
+      if (!isNaN(parsedStt) && parsedStt > 0 && !opFirstStt.has(rowCode)) {
+        opFirstStt.set(rowCode, parsedStt);
       }
-      // Include consecutive blank continuation rows belonging to this same legacy multi-item order
+      // Include consecutive blank continuation rows for legacy multi-item orders/bills
       let j = i + 1;
-      while (j < existingRows.length) {
-        const nextRow = existingRows[j] || [];
-        const nextCid = idxClientId !== -1 ? String(nextRow[idxClientId] || '').trim() : '';
-        const nextRid = idxRecordId !== -1 ? String(nextRow[idxRecordId] || '').trim() : '';
-        const nextRoot = idxRootCode !== -1 ? String(nextRow[idxRootCode] || '').trim() : '';
-        const nextCode = idxOrderCode !== -1 ? String(nextRow[idxOrderCode] || '').trim() : '';
-        const nextProdCode = idxProductCode !== -1 ? String(nextRow[idxProductCode] || '').trim() : '';
-        const nextProdName = idxProductName !== -1 ? String(nextRow[idxProductName] || '').trim() : '';
-        if (nextCid || nextRid || nextRoot || nextCode) break;
-        if (!nextProdCode && !nextProdName) break;
+      while (j < rowCount) {
+        const nCid = (dCidCol[j] || '').trim();
+        const nRid = (dRidCol[j] || '').trim();
+        const nRoot = (dRootCol[j] || '').trim();
+        const nCode = (dCodeCol[j] || '').trim();
+        const nPcode = (dPcodeCol[j] || '').trim();
+        const nPname = (dPnameCol[j] || '').trim();
+        if (nCid || nRid || nRoot || nCode) break;
+        if (!nPcode && !nPname) break;
         matchedRowNumbers.add(j + 1);
         j++;
       }
@@ -980,16 +1306,11 @@ async function syncOrderDetailsDeltaOnSheet(
       continue;
     }
 
-    if (idxStt !== -1) {
-      const parsedStt = Number(row[idxStt]);
-      if (!isNaN(parsedStt) && parsedStt > maxStt) {
-        maxStt = parsedStt;
-      }
-    }
+    if (!isNaN(parsedStt) && parsedStt > maxStt) maxStt = parsedStt;
   }
 
-  // Delete ONLY the matched rows in descending contiguous ranges
-  if (matchedRowNumbers.size > 0 && sheetInfo?.sheetId !== undefined) {
+  // Delete ALL matched old detail rows in ONE batchUpdate call (descending contiguous ranges)
+  if (matchedRowNumbers.size > 0) {
     const deleteRanges = buildDescendingRowRanges(Array.from(matchedRowNumbers));
     const delRes = await googleApiFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
@@ -1003,7 +1324,7 @@ async function syncOrderDetailsDeltaOnSheet(
           requests: deleteRanges.map((range) => ({
             deleteDimension: {
               range: {
-                sheetId: sheetInfo!.sheetId,
+                sheetId: detailSheet.sheetId,
                 dimension: 'ROWS',
                 startIndex: range.startIndex,
                 endIndex: range.endIndex,
@@ -1017,44 +1338,54 @@ async function syncOrderDetailsDeltaOnSheet(
       return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
     }
     if (!delRes.ok) {
-      return { ok: false, error: `Lỗi xóa dòng cũ của đơn trên '${ORDER_DETAILS_TAB}'` };
+      return { ok: false, error: `Lỗi xóa dòng cũ trên '${detailSheet.title}'` };
     }
   }
 
-  // For delete or empty-item orders, we are done
-  if (!hasItems) {
-    return { ok: true };
-  }
-
-  // Build new line-item rows mapped dynamically to sheet headers (preserving numbers with RAW)
-  const headerIndexMap = new Map<string, number>();
-  detailHeaders.forEach((h, idx) => {
-    headerIndexMap.set(norm(h), idx);
-  });
-
-  const startStt = firstMatchedStt !== null ? firstMatchedStt : maxStt + 1;
+  // Build ALL appended rows for ALL modified orders/bills in this batch
   const rowsToAppend: (string | number)[][] = [];
+  let runningStt = maxStt + 1;
 
-  for (let rIdx = 1; rIdx < detailMatrix.length; rIdx++) {
-    const srcRow = detailMatrix[rIdx];
-    const mappedRow: (string | number)[] = headers.map((h) => {
-      const key = norm(h);
-      if (key === 'stt') return startStt + (rIdx - 1);
-      if (key === 'mã gốc quy chiếu') return safeCell(rec?.rootCode);
-      if (key === 'clientid') return safeCell(op.clientId);
-      if (key === 'recordid') return safeCell(op.recordId);
-      if (key === 'updatedat') return safeCell(op.updatedAt);
-      const srcCol = headerIndexMap.get(key);
-      if (srcCol !== undefined && srcCol < srcRow.length) {
-        return srcRow[srcCol];
-      }
-      return '';
-    });
-    rowsToAppend.push(mappedRow);
+  for (const op of activeOps) {
+    if (op.action === 'delete') continue;
+    const mat =
+      entity === 'order' ? orderDetailMatrices.get(op.opId) : purchaseDetailMatrices.get(op.opId);
+    if (!mat || mat.length <= 1) continue;
+
+    const srcHeaders = mat[0] as string[];
+    const headerIndexMap = new Map<string, number>();
+    srcHeaders.forEach((h, idx) => headerIndexMap.set(norm(h), idx));
+
+    const cid = String(op.clientId || '').trim();
+    const rid = String(op.recordId || '').trim();
+    const root = entity === 'order' ? String(op.payload?.rootCode || '').trim().toUpperCase() : '';
+    const code = getLegacyCode(entity, op.payload).toLowerCase();
+    const reusedStt =
+      opFirstStt.get(cid) ?? opFirstStt.get(rid) ?? opFirstStt.get(root) ?? opFirstStt.get(code);
+    const startStt = reusedStt !== undefined ? reusedStt : runningStt;
+    if (reusedStt === undefined) {
+      runningStt += mat.length - 1;
+    }
+
+    for (let rIdx = 1; rIdx < mat.length; rIdx++) {
+      const srcRow = mat[rIdx];
+      const outRow: (string | number)[] = detailHeaders.map((h) => {
+        const key = norm(h);
+        if (key === 'stt') return startStt + (rIdx - 1);
+        if (entity === 'order' && key === 'mã gốc quy chiếu') return safeCell(op.payload?.rootCode);
+        if (key === 'clientid') return safeCell(op.clientId);
+        if (key === 'recordid') return safeCell(op.recordId);
+        if (key === 'updatedat') return safeCell(op.updatedAt);
+        const srcCol = headerIndexMap.get(key);
+        return srcCol !== undefined && srcCol < srcRow.length ? srcRow[srcCol] : '';
+      });
+      rowsToAppend.push(outRow);
+    }
   }
 
+  // Append ALL detail rows in ONE single HTTP request!
   if (rowsToAppend.length > 0) {
-    const appendRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
+    const appendRange = `${escapedTab}!A1:${getColumnLetter(detailHeaders.length)}1`;
     const appRes = await googleApiFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
         appendRange
@@ -1072,361 +1403,56 @@ async function syncOrderDetailsDeltaOnSheet(
       return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
     }
     if (!appRes.ok) {
-      return { ok: false, error: `Lỗi thêm chi tiết đơn hàng vào '${ORDER_DETAILS_TAB}'` };
+      return { ok: false, error: `Lỗi thêm chi tiết vào '${detailSheet.title}'` };
     }
   }
 
   return { ok: true };
 }
 
-const PURCHASE_DETAILS_TAB = 'PurchaseDetails';
-const PURCHASE_DETAILS_META_HEADERS = ['clientId', 'recordId', 'updatedAt'];
-
-/**
- * Delta-syncs a single purchase bill's line items in the PurchaseDetails tab:
- * - Never clears the whole tab (preserves all other bills' rows).
- * - Matches old rows by clientId -> recordId -> legacy Mã phiếu (Bill No) (grouping blank continuation rows).
- * - Deletes only matched rows in descending contiguous ranges, then appends the updated rows (RAW).
- */
-async function syncPurchaseDetailsDeltaOnSheet(
+async function touchMetadataTimestampCached(
   accessToken: string,
   spreadsheetId: string,
-  op: SyncQueueOperation,
-  sheets: Array<{
-    properties: { sheetId: number; title: string; gridProperties?: { rowCount: number; columnCount: number } };
-  }>
-): Promise<DeltaExecuteResult> {
-  const escapedTab = `'${PURCHASE_DETAILS_TAB}'`;
-  const rec = op.payload || null;
-  const shouldWrite = op.action !== 'delete' && rec !== null;
-  const detailMatrix = shouldWrite ? buildPurchaseDetailsMatrix([rec]) : [];
-  const detailHeaders = detailMatrix.length > 0 ? (detailMatrix[0] as string[]) : [
-    'STT', 'Mã phiếu (Bill No)', 'Ngày nhập', 'MST', 'Đơn vị CC', 'Tên Đơn vị CC',
-    'Mã HH', 'Tên Hàng Hóa', 'ĐVT_Mua', 'Số lượng', 'Đơn giá nhập', 'Thành tiền',
-    'Thuế %', 'Tiền thuế GTGT', 'Thành tiền tổng Bill', 'Tổng thuế GTGT', 'TT thanh toán', 'SL nhập lũy kế',
-  ];
-  const requiredHeaders = [...detailHeaders];
-  for (const mh of PURCHASE_DETAILS_META_HEADERS) {
-    if (findHeaderIdx(requiredHeaders, [mh]) === -1) {
-      requiredHeaders.push(mh);
-    }
-  }
-
-  let sheetInfo = sheets.find((s) => s.properties.title === PURCHASE_DETAILS_TAB)?.properties;
-
-  if (!sheetInfo) {
-    if (!shouldWrite) return { ok: true };
-    const addRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: [
-            {
-              addSheet: {
-                properties: {
-                  title: PURCHASE_DETAILS_TAB,
-                  gridProperties: { rowCount: 1000, columnCount: Math.max(26, requiredHeaders.length) },
-                },
-              },
-            },
-          ],
-        }),
-      }
-    );
-    if (addRes.status === 429 || addRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-    }
-    if (!addRes.ok) {
-      return { ok: false, error: `Không thể tạo sheet '${PURCHASE_DETAILS_TAB}'` };
-    }
-    const addJson = await addRes.json();
-    sheetInfo = addJson.replies?.[0]?.addSheet?.properties;
-    if (sheetInfo) {
-      sheets.push({ properties: sheetInfo });
-    }
-  }
-
-  let currentColCount = sheetInfo?.gridProperties?.columnCount || 26;
-  const readMaxCol = Math.max(currentColCount, requiredHeaders.length);
-
-  const readRes = await googleApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-      `${escapedTab}!A1:${getColumnLetter(readMaxCol)}`
-    )}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (readRes.status === 429 || readRes.status === 503) {
-    return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-  }
-  if (!readRes.ok) {
-    return { ok: false, error: `Lỗi đọc sheet '${PURCHASE_DETAILS_TAB}' (${readRes.status})` };
-  }
-  const readJson = await readRes.json();
-  const existingRows = (readJson.values || []) as string[][];
-
-  const ensureColumnCapacity = async (neededCols: number): Promise<boolean> => {
-    if (sheetInfo?.sheetId === undefined || neededCols <= currentColCount) return true;
-    const expandRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: [
-            {
-              appendDimension: {
-                sheetId: sheetInfo.sheetId,
-                dimension: 'COLUMNS',
-                length: neededCols - currentColCount,
-              },
-            },
-          ],
-        }),
-      }
-    );
-    if (!expandRes.ok) return false;
-    currentColCount = neededCols;
-    if (sheetInfo.gridProperties) {
-      sheetInfo.gridProperties.columnCount = neededCols;
-    }
-    return true;
-  };
-
-  let headers: string[];
-  if (existingRows.length === 0 || existingRows[0].length === 0) {
-    if (!shouldWrite) return { ok: true };
-    headers = [...requiredHeaders];
-    if (!(await ensureColumnCapacity(headers.length))) {
-      return { ok: false, error: `Không thể mở rộng cột cho '${PURCHASE_DETAILS_TAB}'` };
-    }
-    const hdrRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
-    const hdrRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-        hdrRange
-      )}?valueInputOption=RAW`,
-      {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ values: [headers] }),
-      }
-    );
-    if (!hdrRes.ok) {
-      return { ok: false, error: `Lỗi ghi tiêu đề cho '${PURCHASE_DETAILS_TAB}'` };
-    }
-  } else {
-    headers = existingRows[0].map((v) => String(v || ''));
-    const missingHeaders = requiredHeaders.filter((reqH) => findHeaderIdx(headers, [reqH]) === -1);
-    if (missingHeaders.length > 0 && shouldWrite) {
-      const neededCols = headers.length + missingHeaders.length;
-      if (!(await ensureColumnCapacity(neededCols))) {
-        return { ok: false, error: `Không thể mở rộng cột cho '${PURCHASE_DETAILS_TAB}'` };
-      }
-      const startColIdx = headers.length + 1;
-      const endColIdx = headers.length + missingHeaders.length;
-      const appendHdrRange = `${escapedTab}!${getColumnLetter(startColIdx)}1:${getColumnLetter(endColIdx)}1`;
-      const hdrRes = await googleApiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-          appendHdrRange
-        )}?valueInputOption=RAW`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ values: [missingHeaders] }),
-        }
-      );
-      if (!hdrRes.ok) {
-        return { ok: false, error: `Lỗi bổ sung cột cho '${PURCHASE_DETAILS_TAB}'` };
-      }
-      headers = [...headers, ...missingHeaders];
-    }
-  }
-
-  const idxStt = findHeaderIdx(headers, ['stt']);
-  const idxBillNo = findHeaderIdx(headers, ['mã phiếu (bill no)', 'mã phiếu', 'bill no', 'billno']);
-  const idxProdCode = findHeaderIdx(headers, ['mã hh', 'mã hàng hóa']);
-  const idxProdName = findHeaderIdx(headers, ['tên hàng hóa', 'tên hh']);
-  const idxClientId = findHeaderIdx(headers, ['clientid']);
-  const idxRecordId = findHeaderIdx(headers, ['recordid']);
-
-  const targetClientId = String(op.clientId || '').trim();
-  const targetRecordId = String(op.recordId || '').trim();
-  const targetBillNo = String(rec?.billNo || '').trim().toLowerCase();
-
-  const matchedRowNumbers = new Set<number>();
-  let firstMatchedStt: number | null = null;
-  let maxStt = 0;
-
-  for (let i = 1; i < existingRows.length; i++) {
-    const row = existingRows[i] || [];
-    const rowCid = idxClientId !== -1 ? String(row[idxClientId] || '').trim() : '';
-    const rowRid = idxRecordId !== -1 ? String(row[idxRecordId] || '').trim() : '';
-    const rowBillNo = idxBillNo !== -1 ? String(row[idxBillNo] || '').trim().toLowerCase() : '';
-
-    const isDirectMatch =
-      (targetClientId && rowCid && rowCid === targetClientId) ||
-      (targetRecordId && rowRid && rowRid === targetRecordId);
-
-    if (isDirectMatch) {
-      matchedRowNumbers.add(i + 1);
-      if (firstMatchedStt === null && idxStt !== -1) {
-        const parsedStt = Number(row[idxStt]);
-        if (!isNaN(parsedStt) && parsedStt > 0) firstMatchedStt = parsedStt;
-      }
-      continue;
-    }
-
-    if (!rowCid && !rowRid && targetBillNo && rowBillNo && rowBillNo === targetBillNo) {
-      matchedRowNumbers.add(i + 1);
-      if (firstMatchedStt === null && idxStt !== -1) {
-        const parsedStt = Number(row[idxStt]);
-        if (!isNaN(parsedStt) && parsedStt > 0) firstMatchedStt = parsedStt;
-      }
-      let j = i + 1;
-      while (j < existingRows.length) {
-        const nextRow = existingRows[j] || [];
-        const nextCid = idxClientId !== -1 ? String(nextRow[idxClientId] || '').trim() : '';
-        const nextRid = idxRecordId !== -1 ? String(nextRow[idxRecordId] || '').trim() : '';
-        const nextBill = idxBillNo !== -1 ? String(nextRow[idxBillNo] || '').trim() : '';
-        const nextProdCode = idxProdCode !== -1 ? String(nextRow[idxProdCode] || '').trim() : '';
-        const nextProdName = idxProdName !== -1 ? String(nextRow[idxProdName] || '').trim() : '';
-        if (nextCid || nextRid || nextBill) break;
-        if (!nextProdCode && !nextProdName) break;
-        matchedRowNumbers.add(j + 1);
-        j++;
-      }
-      i = j - 1;
-      continue;
-    }
-
-    if (idxStt !== -1) {
-      const parsedStt = Number(row[idxStt]);
-      if (!isNaN(parsedStt) && parsedStt > maxStt) {
-        maxStt = parsedStt;
-      }
-    }
-  }
-
-  if (matchedRowNumbers.size > 0 && sheetInfo?.sheetId !== undefined) {
-    const deleteRanges = buildDescendingRowRanges(Array.from(matchedRowNumbers));
-    const delRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: deleteRanges.map((range) => ({
-            deleteDimension: {
-              range: {
-                sheetId: sheetInfo!.sheetId,
-                dimension: 'ROWS',
-                startIndex: range.startIndex,
-                endIndex: range.endIndex,
-              },
-            },
-          })),
-        }),
-      }
-    );
-    if (delRes.status === 429 || delRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-    }
-    if (!delRes.ok) {
-      return { ok: false, error: `Lỗi xóa dòng cũ của phiếu nhập trên '${PURCHASE_DETAILS_TAB}'` };
-    }
-  }
-
-  if (!shouldWrite || detailMatrix.length <= 1) {
-    return { ok: true };
-  }
-
-  const headerIndexMap = new Map<string, number>();
-  detailHeaders.forEach((h, idx) => {
-    headerIndexMap.set(norm(h), idx);
-  });
-
-  const startStt = firstMatchedStt !== null ? firstMatchedStt : maxStt + 1;
-  const rowsToAppend: (string | number)[][] = [];
-
-  for (let rIdx = 1; rIdx < detailMatrix.length; rIdx++) {
-    const srcRow = detailMatrix[rIdx];
-    const mappedRow: (string | number)[] = headers.map((h) => {
-      const key = norm(h);
-      if (key === 'stt') return startStt + (rIdx - 1);
-      if (key === 'clientid') return safeCell(op.clientId);
-      if (key === 'recordid') return safeCell(op.recordId);
-      if (key === 'updatedat') return safeCell(op.updatedAt);
-      const srcCol = headerIndexMap.get(key);
-      if (srcCol !== undefined && srcCol < srcRow.length) {
-        return srcRow[srcCol];
-      }
-      return '';
-    });
-    rowsToAppend.push(mappedRow);
-  }
-
-  if (rowsToAppend.length > 0) {
-    const appendRange = `${escapedTab}!A1:${getColumnLetter(headers.length)}1`;
-    const appRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-        appendRange
-      )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ values: rowsToAppend }),
-      }
-    );
-    if (appRes.status === 429 || appRes.status === 503) {
-      return { ok: false, busy: true, error: 'Google Sheets API đang bận' };
-    }
-    if (!appRes.ok) {
-      return { ok: false, error: `Lỗi thêm chi tiết phiếu nhập vào '${PURCHASE_DETAILS_TAB}'` };
-    }
-  }
-
-  return { ok: true };
-}
-
-async function touchMetadataTimestamp(
-  accessToken: string,
-  spreadsheetId: string,
+  cache: SpreadsheetDeltaCache,
   isoTime: string
 ): Promise<void> {
   try {
+    if (cache.metaLastSyncedAtRow && cache.metaLastSyncedAtRow >= 1) {
+      const putRes = await googleApiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+          `'Metadata'!B${cache.metaLastSyncedAtRow}`
+        )}?valueInputOption=RAW`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ values: [[isoTime]] }),
+        }
+      );
+      if (putRes.ok) return;
+      cache.metaLastSyncedAtRow = null;
+    }
+
     const readRes = await googleApiFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-        "'Metadata'!A1:B200"
+        "'Metadata'!A1:A200"
       )}`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
     if (!readRes.ok) return;
     const json = await readRes.json();
     const rows = (json.values || []) as string[][];
-    const idx = rows.findIndex((r) => String(r?.[0] || '').trim() === 'lastSyncedAt');
-    if (idx >= 0) {
+    const lastIdx = rows.findIndex((r) => String(r?.[0] || '').trim() === 'lastSyncedAt');
+    const delIdx = rows.findIndex((r) => String(r?.[0] || '').trim() === 'deletedOrdersJson');
+    cache.metaDeletedOrdersRow = delIdx >= 0 ? delIdx + 1 : null;
+
+    if (lastIdx >= 0) {
+      cache.metaLastSyncedAtRow = lastIdx + 1;
       await googleApiFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-          `'Metadata'!B${idx + 1}`
+          `'Metadata'!B${lastIdx + 1}`
         )}?valueInputOption=RAW`,
         {
           method: 'PUT',
@@ -1438,7 +1464,7 @@ async function touchMetadataTimestamp(
         }
       );
     } else {
-      await googleApiFetch(
+      const appRes = await googleApiFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           "'Metadata'!A1:C1"
         )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -1451,16 +1477,26 @@ async function touchMetadataTimestamp(
           body: JSON.stringify({ values: [['lastSyncedAt', isoTime, 'Thời gian đồng bộ']] }),
         }
       );
+      if (appRes.ok) {
+        cache.metaLastSyncedAtRow = rows.length + 1;
+      }
     }
   } catch {
     // Non-fatal metadata update
   }
 }
 
-async function appendOrderTombstoneOnSheet(
+async function appendOrderTombstonesCached(
   accessToken: string,
   spreadsheetId: string,
-  tombstone: { id: string; rootCode?: string; orderCode?: string; deletedAt: string; deletedByName?: string }
+  cache: SpreadsheetDeltaCache,
+  tombstones: Array<{
+    id: string;
+    rootCode?: string;
+    orderCode?: string;
+    deletedAt: string;
+    deletedByName?: string;
+  }>
 ): Promise<void> {
   try {
     const readRes = await googleApiFetch(
@@ -1482,11 +1518,12 @@ async function appendOrderTombstoneOnSheet(
         // ignore
       }
     }
-    list.unshift(tombstone);
+    list.unshift(...tombstones);
     let compact = JSON.stringify(list.slice(0, 400));
     if (compact.length > 40000) compact = JSON.stringify(list.slice(0, 150));
 
     if (idx >= 0) {
+      cache.metaDeletedOrdersRow = idx + 1;
       await googleApiFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
           `'Metadata'!B${idx + 1}`
@@ -1514,6 +1551,7 @@ async function appendOrderTombstoneOnSheet(
           body: JSON.stringify({ values: [['deletedOrdersJson', compact, 'Danh sách đơn hàng đã xóa']] }),
         }
       );
+      cache.metaDeletedOrdersRow = rows.length + 1;
     }
   } catch {
     // Non-fatal tombstone update
@@ -1521,9 +1559,7 @@ async function appendOrderTombstoneOnSheet(
 }
 
 /**
- * Executes a single delta operation (`create` | `update` | `delete`) safely:
- * 1. If `settings.appsScriptUrl` is configured -> posts to LockService-protected Apps Script Web App.
- * 2. Otherwise -> performs direct single-row Google Sheets API v4 delta upsert/delete (NO full overwrite).
+ * Executes a single delta operation (`create` | `update` | `delete`) safely.
  */
 export async function executeDeltaOperation(
   op: SyncQueueOperation,
@@ -1531,23 +1567,55 @@ export async function executeDeltaOperation(
   accessToken: string | null,
   fallbackSpreadsheetId?: string
 ): Promise<DeltaExecuteResult> {
-  const spreadsheetId = op.spreadsheetId || fallbackSpreadsheetId;
+  const map = await executeDeltaBatch([op], settings, accessToken, fallbackSpreadsheetId);
+  return map.get(op.opId) || { ok: false, error: 'Không nhận được kết quả đồng bộ' };
+}
+
+/**
+ * High-speed batched delta executor for ops sharing the same (spreadsheetId, entity).
+ * Falls back to Apps Script sequentially only if `settings.appsScriptUrl` is configured.
+ */
+export async function executeDeltaBatch(
+  ops: SyncQueueOperation[],
+  settings: AppSettings | undefined,
+  accessToken: string | null,
+  fallbackSpreadsheetId?: string
+): Promise<Map<string, DeltaExecuteResult>> {
+  const results = new Map<string, DeltaExecuteResult>();
+  if (ops.length === 0) return results;
+
+  const spreadsheetId = ops[0].spreadsheetId || fallbackSpreadsheetId;
 
   if (settings?.appsScriptUrl && settings.appsScriptUrl.trim()) {
-    return executeViaAppsScript(
-      op,
-      settings.appsScriptUrl,
-      settings.appsScriptSecret,
-      spreadsheetId
-    );
+    for (const op of ops) {
+      const r = await executeViaAppsScript(
+        op,
+        settings.appsScriptUrl,
+        settings.appsScriptSecret,
+        spreadsheetId
+      );
+      results.set(op.opId, r);
+      if (r.busy) break;
+    }
+    return results;
   }
 
   if (!accessToken) {
-    return { ok: false, error: 'Chưa kết nối Google Drive (hoặc chưa cấu hình Apps Script URL)' };
+    const err: DeltaExecuteResult = {
+      ok: false,
+      error: 'Chưa kết nối Google Drive để đồng bộ dữ liệu',
+    };
+    ops.forEach((op) => results.set(op.opId, err));
+    return results;
   }
   if (!spreadsheetId) {
-    return { ok: false, error: 'Chưa liên kết file Google Sheets' };
+    const err: DeltaExecuteResult = {
+      ok: false,
+      error: 'Chưa liên kết file Google Sheets',
+    };
+    ops.forEach((op) => results.set(op.opId, err));
+    return results;
   }
 
-  return executeViaSheetsApiDelta(op, accessToken, spreadsheetId);
+  return executeViaSheetsApiDeltaBatch(ops, accessToken, spreadsheetId);
 }
