@@ -10,8 +10,9 @@ import {
   Filter,
   Layers,
   List,
-  Package,
+  Lock,
   Search,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 
@@ -42,14 +43,16 @@ interface RecalculatedItemDiff {
   newTotalAmount: number;
   priceDiff: number;
   totalDiff: number;
-  isMatched: boolean;
+  isExcluded: boolean;
   isChanged: boolean;
 }
 
 interface RecalculatedOrderPreview {
   originalOrder: Order;
   updatedOrder: Order;
-  matchedItemDiffs: RecalculatedItemDiff[];
+  recalcItemDiffs: RecalculatedItemDiff[];
+  excludedCount: number;
+  excludedCodes: string[];
   totalDiff: number;
   hasAnyPriceChange: boolean;
 }
@@ -96,9 +99,9 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
     new Date().toISOString().slice(0, 10)
   );
 
-  // Category & product code filters
+  // Category filter (include scope) & excluded product codes (keep original prices)
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [selectedProductCodes, setSelectedProductCodes] = useState<string[]>([]);
+  const [excludedProductCodes, setExcludedProductCodes] = useState<string[]>([]);
   const [productSearchTerm, setProductSearchTerm] = useState<string>('');
   const [previewTab, setPreviewTab] = useState<'orders' | 'products'>('orders');
   const [onlyShowChanged, setOnlyShowChanged] = useState<boolean>(false);
@@ -109,7 +112,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
   // Reset confirmation whenever filter criteria change
   useEffect(() => {
     setHasConfirmed(false);
-  }, [filterMode, startDate, endDate, selectedCategory, selectedProductCodes]);
+  }, [filterMode, startDate, endDate, selectedCategory, excludedProductCodes]);
 
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
@@ -130,7 +133,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
   }, [products]);
 
-  // Products available for picker based on selected category & search text
+  // Products shown in the exclusion picker (scoped by selected category & search text)
   const availableProducts = useMemo(() => {
     const q = productSearchTerm.trim().toLowerCase();
     return products
@@ -155,37 +158,47 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
     return orders.filter((o) => o.orderDate >= startDate && o.orderDate <= endDate);
   }, [orders, filterMode, selectedOrderIds, startDate, endDate]);
 
-  const hasProductFilter = selectedCategory !== 'all' || selectedProductCodes.length > 0;
-  const selectedCodeSet = useMemo(
-    () => new Set(selectedProductCodes.map((c) => normCode(c))),
-    [selectedProductCodes]
+  const hasProductFilter = selectedCategory !== 'all' || excludedProductCodes.length > 0;
+  const excludedCodeSet = useMemo(
+    () => new Set(excludedProductCodes.map((c) => normCode(c))),
+    [excludedProductCodes]
   );
 
-  // Check if an order item matches the selected category & product code filter
-  const isItemInFilter = (productCode: string): boolean => {
-    const codeKey = normCode(productCode);
-    if (selectedCodeSet.size > 0) {
-      return selectedCodeSet.has(codeKey);
-    }
-    if (selectedCategory !== 'all') {
-      const prod = productMap.get(codeKey);
-      return Boolean(prod && String(prod.category || '').trim() === selectedCategory);
-    }
-    return true;
+  // Determine whether an order item should be recalculated:
+  // - Must belong to selectedCategory (or 'all')
+  // - Must NOT be in excludedProductCodes (checked codes keep original price!)
+  const isItemInCategory = (productCode: string): boolean => {
+    if (selectedCategory === 'all') return true;
+    const prod = productMap.get(normCode(productCode));
+    return Boolean(prod && String(prod.category || '').trim() === selectedCategory);
   };
 
-  // Toggle a single product code checkbox
-  const handleToggleProductCode = (code: string) => {
+  const shouldRecalculateItem = (productCode: string): boolean => {
+    const codeKey = normCode(productCode);
+    if (excludedCodeSet.has(codeKey)) return false;
+    return isItemInCategory(productCode);
+  };
+
+  // Toggle a single excluded product code checkbox
+  const handleToggleExcludedCode = (code: string) => {
     const key = normCode(code);
-    setSelectedProductCodes((prev) =>
+    setExcludedProductCodes((prev) =>
       prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]
     );
+  };
+
+  const handleExcludeAllVisible = () => {
+    setExcludedProductCodes((prev) => {
+      const next = new Set(prev);
+      availableProducts.forEach((p) => next.add(normCode(p.code)));
+      return Array.from(next);
+    });
   };
 
   const handleCategoryChange = (nextCategory: string) => {
     setSelectedCategory(nextCategory);
     if (nextCategory !== 'all') {
-      setSelectedProductCodes((prev) =>
+      setExcludedProductCodes((prev) =>
         prev.filter((code) => {
           const prod = productMap.get(code);
           return prod && String(prod.category || '').trim() === nextCategory;
@@ -194,7 +207,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
     }
   };
 
-  // Compute recalculated previews strictly scoped to related orders & matching items
+  // Compute recalculated previews: skip excluded product codes and preserve their original prices
   const orderPreviews = useMemo<RecalculatedOrderPreview[]>(() => {
     const decimals = settings.salePriceDecimals ?? 2;
     const factor = Math.pow(10, Math.max(0, decimals));
@@ -203,13 +216,14 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
 
     for (const ord of baseOrders) {
       const ordItems = Array.isArray(ord.items) ? ord.items : [];
-      const hasMatchingItem = ordItems.some((it) => isItemInFilter(it.productCode));
-      if (!hasMatchingItem) continue;
+      const hasRecalcItem = ordItems.some((it) => shouldRecalculateItem(it.productCode));
+      if (!hasRecalcItem) continue;
 
       let updatedTotalPreTax = 0;
       let updatedTotalVat = 0;
       let updatedItemDiscountTotal = 0;
-      const matchedItemDiffs: RecalculatedItemDiff[] = [];
+      const recalcItemDiffs: RecalculatedItemDiff[] = [];
+      const excludedCodes: string[] = [];
 
       const newItems = ordItems.map((item) => {
         const codeKey = normCode(item.productCode);
@@ -221,11 +235,17 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
           Number((oldPreTaxPrice * (1 + vatRate / 100)).toFixed(decimals));
         const oldTotalAmount = Number(item.totalAmount) || 0;
 
-        const matched = isItemInFilter(item.productCode);
+        const isExcluded = excludedCodeSet.has(codeKey);
+        const doRecalc = !isExcluded && isItemInCategory(item.productCode);
+
+        if (isExcluded && isItemInCategory(item.productCode)) {
+          excludedCodes.push(item.productCode);
+        }
+
         let newPreTaxPrice = oldPreTaxPrice;
         let newPostTaxPrice = oldPostTaxPrice;
 
-        if (matched && prod) {
+        if (doRecalc && prod) {
           const sp = calculateSuggestedPrices(
             prod,
             ord.orderDate,
@@ -248,24 +268,26 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
           }
         }
 
-        const newSubtotal = matched ? item.quantity * newPreTaxPrice : item.subtotal ?? item.quantity * oldPreTaxPrice;
+        const newSubtotal = doRecalc
+          ? item.quantity * newPreTaxPrice
+          : item.subtotal ?? item.quantity * oldPreTaxPrice;
         const netAfterItemDiscount = Math.max(0, newSubtotal - (item.itemDiscount || 0));
-        const vatAmount = matched
+        const vatAmount = doRecalc
           ? Math.round(((netAfterItemDiscount * vatRate) / 100) * factor) / factor
           : item.vatAmount ?? Math.round(((netAfterItemDiscount * vatRate) / 100) * factor) / factor;
-        const totalAmount = matched ? netAfterItemDiscount + vatAmount : oldTotalAmount;
+        const totalAmount = doRecalc ? netAfterItemDiscount + vatAmount : oldTotalAmount;
 
         updatedTotalPreTax += newSubtotal;
         updatedItemDiscountTotal += item.itemDiscount || 0;
         updatedTotalVat += vatAmount;
 
-        if (matched) {
+        if (doRecalc) {
           const priceDiff = newPostTaxPrice - oldPostTaxPrice;
           const totalDiff = totalAmount - oldTotalAmount;
           const isChanged =
             Math.abs(newPostTaxPrice - oldPostTaxPrice) > 0.0001 ||
             Math.abs(newPreTaxPrice - oldPreTaxPrice) > 0.0001;
-          matchedItemDiffs.push({
+          recalcItemDiffs.push({
             productCode: item.productCode,
             productName: item.productName || prod?.name || item.productCode,
             category: prod?.category || 'Chưa phân loại',
@@ -280,12 +302,12 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
             newTotalAmount: totalAmount,
             priceDiff,
             totalDiff,
-            isMatched: true,
+            isExcluded: false,
             isChanged,
           });
         }
 
-        if (!matched) {
+        if (!doRecalc) {
           return item;
         }
 
@@ -304,7 +326,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
       const finalTotalAmount = netPreTaxOrder + updatedTotalVat;
       const isInactive = ord.deliveryStatus === 'cancelled' || ord.deliveryStatus === 'undeliverable';
       const newDebt = isInactive ? 0 : Math.max(0, finalTotalAmount - ord.paidAmount);
-      const hasAnyPriceChange = matchedItemDiffs.some((d) => d.isChanged);
+      const hasAnyPriceChange = recalcItemDiffs.some((d) => d.isChanged);
 
       results.push({
         originalOrder: ord,
@@ -318,7 +340,9 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
           debtAmount: newDebt,
           updatedAt: new Date().toISOString(),
         },
-        matchedItemDiffs,
+        recalcItemDiffs,
+        excludedCount: excludedCodes.length,
+        excludedCodes: Array.from(new Set(excludedCodes)),
         totalDiff: finalTotalAmount - ord.totalAmount,
         hasAnyPriceChange,
       });
@@ -328,7 +352,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
   }, [
     baseOrders,
     selectedCategory,
-    selectedCodeSet,
+    excludedCodeSet,
     productMap,
     products,
     purchases,
@@ -337,15 +361,12 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
     settings.postTaxSalePriceDecimals,
   ]);
 
-  // Product-level summary showing before & after unit prices per product code
+  // Product-level summary showing before & after unit prices per recalculated product code
   const productSummaryRows = useMemo<ProductPriceSummaryRow[]>(() => {
-    const map = new Map<
-      string,
-      ProductPriceSummaryRow & { orderIds: Set<string> }
-    >();
+    const map = new Map<string, ProductPriceSummaryRow & { orderIds: Set<string> }>();
 
     for (const preview of orderPreviews) {
-      for (const diff of preview.matchedItemDiffs) {
+      for (const diff of preview.recalcItemDiffs) {
         const key = normCode(diff.productCode);
         const existing = map.get(key);
         if (!existing) {
@@ -406,8 +427,8 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
     ? productSummaryRows.filter((r) => r.hasChange)
     : productSummaryRows;
 
-  const totalMatchedItemCount = orderPreviews.reduce(
-    (sum, p) => sum + p.matchedItemDiffs.length,
+  const totalRecalcItemCount = orderPreviews.reduce(
+    (sum, p) => sum + p.recalcItemDiffs.length,
     0
   );
   const netTotalDiff = orderPreviews.reduce((sum, p) => sum + p.totalDiff, 0);
@@ -420,11 +441,8 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
       : `${formatCurrency(min)} – ${formatCurrency(max)}`;
 
   const handleApply = () => {
-    if (!hasConfirmed || currentUser?.role === 'salesperson') return;
-    const toApply = changedOrderPreviews.length > 0
-      ? changedOrderPreviews.map((p) => p.updatedOrder)
-      : orderPreviews.map((p) => p.updatedOrder);
-    onApplyRecalculation(toApply);
+    if (!hasConfirmed || currentUser?.role === 'salesperson' || changedOrderPreviews.length === 0) return;
+    onApplyRecalculation(changedOrderPreviews.map((p) => p.updatedOrder));
     onClose();
   };
 
@@ -442,7 +460,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
                 Tùy chỉnh tính giá bán theo Giá vốn cao nhất & Tỷ suất lợi nhuận
               </h2>
               <p className="text-amber-100 text-xs">
-                Quy tắc: Giá vốn cao nhất của lô còn hiệu lực x (1 + Tỷ suất lợi nhuận %) · Chọn nhóm/loại hoặc mã HH để chỉ chỉnh đúng mặt hàng liên quan
+                Chọn nhóm/loại HH cần chỉnh · Tích chọn các mã HH không cần chỉnh giá để giữ nguyên đơn giá ban đầu
               </p>
             </div>
           </div>
@@ -505,7 +523,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
             )}
           </div>
 
-          {/* Product category & product code filter */}
+          {/* Product category & excluded product code picker */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-slate-200">
             {/* Category selector */}
             <div className="lg:col-span-4 space-y-1.5">
@@ -533,44 +551,46 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
                   type="button"
                   onClick={() => {
                     setSelectedCategory('all');
-                    setSelectedProductCodes([]);
+                    setExcludedProductCodes([]);
                     setProductSearchTerm('');
                   }}
                   className="text-[11px] font-semibold text-amber-700 hover:text-amber-900 underline cursor-pointer"
                 >
-                  Đặt lại bộ lọc nhóm/mã HH
+                  Đặt lại bộ lọc nhóm & loại trừ
                 </button>
               )}
             </div>
 
-            {/* Product code multi-select */}
+            {/* Excluded product codes multi-select */}
             <div className="lg:col-span-8 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  <Package className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Mã hàng hóa cần chỉnh giá</span>
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+                  <span>Mã hàng hóa không cần chỉnh giá</span>
                 </label>
                 <div className="flex items-center gap-2 text-[11px]">
-                  <span className="font-semibold text-slate-600">
-                    {selectedProductCodes.length === 0
+                  <span
+                    className={`font-semibold ${
+                      excludedProductCodes.length > 0 ? 'text-sky-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {excludedProductCodes.length === 0
                       ? selectedCategory === 'all'
-                        ? 'Đang áp dụng: Tất cả mã HH'
-                        : `Đang áp dụng: Tất cả mã trong "${selectedCategory}"`
-                      : `Đã chọn: ${selectedProductCodes.length} mã`}
+                        ? 'Chưa loại trừ (chỉnh tất cả mã HH)'
+                        : `Chưa loại trừ (chỉnh hết "${selectedCategory}")`
+                      : `Giữ nguyên giá: ${excludedProductCodes.length} mã`}
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setSelectedProductCodes(availableProducts.map((p) => normCode(p.code)))
-                    }
+                    onClick={handleExcludeAllVisible}
                     className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
                   >
                     Chọn hết
                   </button>
-                  {selectedProductCodes.length > 0 && (
+                  {excludedProductCodes.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedProductCodes([])}
+                      onClick={() => setExcludedProductCodes([])}
                       className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
                     >
                       Bỏ chọn
@@ -586,7 +606,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
                     type="text"
                     value={productSearchTerm}
                     onChange={(e) => setProductSearchTerm(e.target.value)}
-                    placeholder="Tìm nhanh theo mã hàng hóa hoặc tên hàng hóa..."
+                    placeholder="Tìm nhanh mã/tên HH cần giữ nguyên giá ban đầu..."
                     className="w-full pl-8 pr-3 py-1.5 text-xs focus:outline-hidden"
                   />
                 </div>
@@ -598,28 +618,36 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
                   ) : (
                     availableProducts.map((prod) => {
                       const codeKey = normCode(prod.code);
-                      const checked = selectedCodeSet.has(codeKey);
+                      const isExcluded = excludedCodeSet.has(codeKey);
                       return (
                         <label
                           key={prod.id || codeKey}
-                          className={`flex items-center gap-2 px-2 py-1 rounded-lg text-xs cursor-pointer transition-colors ${
-                            checked
-                              ? 'bg-amber-50 text-amber-950 border border-amber-200'
+                          className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-xs cursor-pointer transition-colors ${
+                            isExcluded
+                              ? 'bg-sky-50 text-sky-950 border border-sky-200'
                               : 'hover:bg-slate-50 text-slate-700 border border-transparent'
                           }`}
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => handleToggleProductCode(prod.code)}
-                            className="w-3.5 h-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
-                          />
-                          <span className="font-mono font-bold text-slate-900 shrink-0">
-                            {prod.code}
-                          </span>
-                          <span className="truncate text-slate-600" title={prod.name}>
-                            {prod.name}
-                          </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isExcluded}
+                              onChange={() => handleToggleExcludedCode(prod.code)}
+                              className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-mono font-bold text-slate-900 shrink-0">
+                              {prod.code}
+                            </span>
+                            <span className="truncate text-slate-600" title={prod.name}>
+                              {prod.name}
+                            </span>
+                          </div>
+                          {isExcluded && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-700 shrink-0">
+                              <Lock className="w-2.5 h-2.5" />
+                              Giữ giá
+                            </span>
+                          )}
                         </label>
                       );
                     })
@@ -670,7 +698,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
               <span>Chỉ hiện mục có thay đổi giá ({changedOrderPreviews.length} đơn)</span>
             </label>
             <span className="text-slate-500">
-              Dòng khớp: <strong className="text-slate-800">{totalMatchedItemCount}</strong> · Chênh lệch:{' '}
+              Dòng chỉnh: <strong className="text-slate-800">{totalRecalcItemCount}</strong> · Chênh lệch:{' '}
               <strong
                 className={
                   netTotalDiff > 0
@@ -691,16 +719,23 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-50/40">
           {orderPreviews.length === 0 ? (
             <div className="p-10 text-center text-slate-400 text-sm bg-white rounded-xl border border-slate-200">
-              Không có đơn hàng nào chứa nhóm/mã hàng hóa phù hợp trong phạm vi đã chọn.
+              Không có đơn hàng nào có mặt hàng cần chỉnh giá trong phạm vi hiện tại (hoặc tất cả mã hàng đều đã được tích chọn giữ nguyên giá).
             </div>
           ) : previewTab === 'orders' ? (
             displayedOrderPreviews.length === 0 ? (
               <div className="p-10 text-center text-slate-400 text-sm bg-white rounded-xl border border-slate-200">
-                Tất cả đơn hàng khớp điều kiện đều đã có đơn giá bằng mức giá đề xuất mới.
+                Tất cả đơn hàng trong phạm vi đều đã có đơn giá bằng mức giá đề xuất mới.
               </div>
             ) : (
               displayedOrderPreviews.map((preview) => {
-                const { originalOrder: ord, updatedOrder: updated, matchedItemDiffs, totalDiff } = preview;
+                const {
+                  originalOrder: ord,
+                  updatedOrder: updated,
+                  recalcItemDiffs,
+                  excludedCount,
+                  excludedCodes,
+                  totalDiff,
+                } = preview;
                 return (
                   <div
                     key={ord.id}
@@ -718,8 +753,20 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          Ngày: {formatDate(ord.orderDate)} · Chỉnh {matchedItemDiffs.length}/{ord.items.length} mặt hàng
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                          <span>
+                            Ngày: {formatDate(ord.orderDate)} · Chỉnh {recalcItemDiffs.length}/{ord.items.length} mặt hàng
+                          </span>
+                          {excludedCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold"
+                              title={`Giữ nguyên giá ban đầu cho: ${excludedCodes.join(', ')}`}
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              Giữ nguyên {excludedCount} mã ({excludedCodes.slice(0, 3).join(', ')}
+                              {excludedCodes.length > 3 ? ` +${excludedCodes.length - 3}` : ''})
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="text-right text-xs">
@@ -758,7 +805,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {matchedItemDiffs.map((d, dIdx) => (
+                          {recalcItemDiffs.map((d, dIdx) => (
                             <tr
                               key={`${ord.id}-${d.productCode}-${dIdx}`}
                               className={d.isChanged ? 'bg-amber-50/40' : ''}
@@ -908,7 +955,7 @@ export const RecalculatePricesModal: React.FC<RecalculatePricesModalProps> = ({
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="text-xs text-amber-900 leading-relaxed">
-              <strong>LƯU Ý:</strong> Chỉ các mặt hàng thuộc phạm vi nhóm/loại và mã hàng hóa đang chọn mới được tính lại đơn giá bán theo giá vốn cao nhất & tỷ suất lợi nhuận; các mặt hàng khác trong cùng đơn hàng được giữ nguyên.
+              <strong>LƯU Ý:</strong> Hệ thống sẽ tự động tính lại đơn giá bán cho các mặt hàng thuộc nhóm/loại đã chọn; riêng những mã hàng đã tích chọn trong mục <strong>&ldquo;Mã hàng hóa không cần chỉnh giá&rdquo;</strong> và các nhóm hàng khác sẽ được <strong>giữ nguyên giá ban đầu</strong>.
             </div>
           </div>
 
